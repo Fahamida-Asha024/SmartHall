@@ -25,9 +25,10 @@ dist-ssr
 # Dependencies
 node_modules/
 
-# Environment variables (পাসওয়ার্ড বা সিক্রেট যাতে পুশ না হয়)
+
 .env
-backend/.env
+.env.*
+!.env.example
 
 # Build files
 dist/
