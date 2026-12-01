@@ -12,6 +12,8 @@ import {
   ChevronDown,
 } from "lucide-react";
 
+import { registerStudent } from "../../../api/authApi";
+
 export default function StepRegistrationInfo({
   formData,
   updateFormData,
@@ -20,12 +22,23 @@ export default function StepRegistrationInfo({
 }) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const handleNext = (e) => {
+  // Map hall names to database IDs
+  const hallIdMap = {
+    "Shah Paran Hall": 1,
+    "Ayesha Siddiqa Hall": 2,
+    "Bijoy 24 Hall": 3,
+    "Begum Sirajunnessa Chowdhury Hall": 4,
+    "Fatimah Tuz Zahra Hall": 5,
+  };
+
+  const handleNext = async (e) => {
     e.preventDefault();
     setError("");
 
+    // Validate required fields
     const requiredFields = [
       ["fullName", "Full name"],
       ["phone", "Phone number"],
@@ -45,22 +58,50 @@ export default function StepRegistrationInfo({
       }
     }
 
+    // Validate password
     if (formData.password !== formData.confirmPassword) {
       setError("Passwords do not match.");
       return;
     }
 
-    if (!formData.universityEmail?.trim()) {
-      setError("University email is missing. Please go back and enter it.");
+    const hallId = hallIdMap[formData.hallName];
+
+    if (!hallId) {
+      setError("Please select a valid hall.");
       return;
     }
 
-    if (!formData.studentId?.trim()) {
-      setError("Student ID is missing. Please go back and enter it.");
-      return;
-    }
+    try {
+      setLoading(true);
 
-    onNext();
+      // Prepare registration data
+      const registrationData = {
+        fullName: formData.fullName.trim(),
+        email: formData.universityEmail.trim().toLowerCase(),
+        password: formData.password,
+        phone: formData.phone.trim(),
+        studentId: formData.studentId.trim(),
+        session: formData.session,
+        department: formData.department,
+        hallId,
+        block: formData.block,
+        roomNumber: formData.roomNumber,
+      };
+
+      // Send registration request to backend
+      await registerStudent(registrationData);
+
+      // Registration successful
+      onNext();
+
+    } catch (err) {
+      setError(
+        err.message ||
+        "Registration failed. Please try again."
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -121,6 +162,7 @@ export default function StepRegistrationInfo({
                     updateFormData("fullName", e.target.value)
                   }
                   placeholder="Enter your full name"
+                  disabled={loading}
                   className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 />
               </div>
@@ -147,6 +189,7 @@ export default function StepRegistrationInfo({
                     updateFormData("phone", e.target.value)
                   }
                   placeholder="Enter your phone number"
+                  disabled={loading}
                   className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 />
               </div>
@@ -185,6 +228,7 @@ export default function StepRegistrationInfo({
                 "2026-2027",
               ]}
               placeholder="Select session"
+              disabled={loading}
             />
 
             <SelectField
@@ -203,6 +247,7 @@ export default function StepRegistrationInfo({
                 "Architecture",
               ]}
               placeholder="Select department"
+              disabled={loading}
             />
 
           </div>
@@ -237,6 +282,7 @@ export default function StepRegistrationInfo({
                 "Fatimah Tuz Zahra Hall",
               ]}
               placeholder="Select hall"
+              disabled={loading}
             />
 
             <SelectField
@@ -252,6 +298,7 @@ export default function StepRegistrationInfo({
                 "Block D",
               ]}
               placeholder="Select block"
+              disabled={loading}
             />
 
           </div>
@@ -279,6 +326,7 @@ export default function StepRegistrationInfo({
                 "304",
               ]}
               placeholder="Select room"
+              disabled={loading}
             />
 
           </div>
@@ -320,6 +368,7 @@ export default function StepRegistrationInfo({
                     updateFormData("password", e.target.value)
                   }
                   placeholder="Create a password"
+                  disabled={loading}
                   className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-10 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 />
 
@@ -360,6 +409,7 @@ export default function StepRegistrationInfo({
                     updateFormData("confirmPassword", e.target.value)
                   }
                   placeholder="Confirm your password"
+                  disabled={loading}
                   className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-10 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 />
 
@@ -400,7 +450,8 @@ export default function StepRegistrationInfo({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+            disabled={loading}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
           >
             <ArrowLeft className="h-4 w-4" />
             Back
@@ -408,10 +459,14 @@ export default function StepRegistrationInfo({
 
           <button
             type="submit"
-            className="inline-flex flex-[2] items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+            disabled={loading}
+            className="inline-flex flex-[2] items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Continue
-            <ArrowRight className="h-4 w-4" />
+            {loading ? "Creating account..." : "Create Account"}
+
+            {!loading && (
+              <ArrowRight className="h-4 w-4" />
+            )}
           </button>
 
         </div>
@@ -431,6 +486,7 @@ function SelectField({
   onChange,
   options,
   placeholder,
+  disabled,
 }) {
   return (
     <div>
@@ -442,7 +498,8 @@ function SelectField({
         <select
           value={value || ""}
           onChange={onChange}
-          className={`w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2.5 pr-10 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 ${
+          disabled={disabled}
+          className={`w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2.5 pr-10 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:opacity-60 ${
             value ? "text-slate-900" : "text-slate-400"
           }`}
         >

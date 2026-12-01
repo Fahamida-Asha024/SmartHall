@@ -42,12 +42,19 @@ export default function StepEmailVerification({
     setError("");
     setSuccess("");
 
-    const studentId = formData.studentId.trim();
-    const email = formData.universityEmail.trim().toLowerCase();
-    const otp = formData.verificationCode.trim();
+    const studentId = (formData.studentId || "").trim();
+    const email = (formData.universityEmail || "")
+      .trim()
+      .toLowerCase();
+    const otp = (formData.verificationCode || "").trim();
 
-    if (!otp) {
-      setError("Please enter your verification code.");
+    if (!studentId || !email) {
+      setError("Student ID and email are missing. Please go back and try again.");
+      return;
+    }
+
+    if (!/^\d{6}$/.test(otp)) {
+      setError("Please enter a valid 6-digit verification code.");
       return;
     }
 
@@ -63,7 +70,7 @@ export default function StepEmailVerification({
     } catch (err) {
       setError(
         err.message ||
-        "Invalid or expired verification code. Please try again."
+          "Invalid or expired verification code. Please try again."
       );
     } finally {
       setLoading(false);
@@ -72,18 +79,30 @@ export default function StepEmailVerification({
 
   // Resend OTP
   const handleResend = async () => {
+    if (resending || loading || resendCountdown > 0) return;
+
     setError("");
     setSuccess("");
 
-    const studentId = formData.studentId.trim();
-    const email = formData.universityEmail.trim().toLowerCase();
+    const studentId = (formData.studentId || "").trim();
+    const email = (formData.universityEmail || "")
+      .trim()
+      .toLowerCase();
+
+    if (!studentId || !email) {
+      setError("Student ID and email are missing. Please go back and try again.");
+      return;
+    }
 
     try {
       setResending(true);
 
       await requestRegistrationOtp(studentId, email);
 
-      setSuccess("A new verification code has been sent to your email.");
+      setSuccess(
+        "A new verification code has been sent to your email."
+      );
+
       setResendCountdown(60);
 
       // Clear previous OTP
@@ -92,7 +111,7 @@ export default function StepEmailVerification({
     } catch (err) {
       setError(
         err.message ||
-        "Failed to resend verification code. Please try again."
+          "Failed to resend verification code. Please try again."
       );
     } finally {
       setResending(false);
@@ -103,7 +122,6 @@ export default function StepEmailVerification({
     <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
 
       {/* Header */}
-
       <div className="mb-7 text-center">
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-indigo-50">
           <MailCheck className="h-6 w-6 text-indigo-600" />
@@ -114,18 +132,16 @@ export default function StepEmailVerification({
         </h1>
 
         <p className="mx-auto max-w-md text-sm leading-6 text-slate-500">
-          We've sent a verification code to
+          We've sent a verification code to{" "}
           <span className="font-medium text-slate-700">
-            {" "}{formData.universityEmail || "your university email"}
-          </span>
-          .
+            {formData.universityEmail || "your university email"}
+          </span>.
         </p>
       </div>
 
       <form onSubmit={handleVerify} className="space-y-5">
 
         {/* Verification Code */}
-
         <div>
           <label
             htmlFor="verificationCode"
@@ -145,17 +161,17 @@ export default function StepEmailVerification({
                 "verificationCode",
                 e.target.value.replace(/\D/g, "").slice(0, 6)
               );
+              setError("");
             }}
             placeholder="Enter 6-digit code"
-            disabled={loading}
+            disabled={loading || resending}
             required
             maxLength={6}
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-center text-lg tracking-[0.35em] text-slate-900 outline-none transition placeholder:text-sm placeholder:tracking-normal placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:opacity-60"
           />
         </div>
 
-        {/* Resend */}
-
+        {/* Resend OTP */}
         <div className="text-center">
           <button
             type="button"
@@ -164,7 +180,9 @@ export default function StepEmailVerification({
             className="mx-auto flex items-center gap-2 text-sm font-medium text-indigo-600 transition hover:text-indigo-700 disabled:cursor-not-allowed disabled:text-slate-400"
           >
             <RefreshCw
-              className={`h-4 w-4 ${resending ? "animate-spin" : ""}`}
+              className={`h-4 w-4 ${
+                resending ? "animate-spin" : ""
+              }`}
             />
 
             {resending
@@ -176,7 +194,6 @@ export default function StepEmailVerification({
         </div>
 
         {/* Error */}
-
         {error && (
           <p
             className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600"
@@ -187,7 +204,6 @@ export default function StepEmailVerification({
         )}
 
         {/* Success */}
-
         {success && (
           <p
             className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700"
@@ -197,14 +213,13 @@ export default function StepEmailVerification({
           </p>
         )}
 
-        {/* Buttons */}
-
+        {/* Navigation Buttons */}
         <div className="flex gap-3">
 
           <button
             type="button"
             onClick={onBack}
-            disabled={loading}
+            disabled={loading || resending}
             className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -224,9 +239,7 @@ export default function StepEmailVerification({
           </button>
 
         </div>
-
       </form>
-
     </div>
   );
 }

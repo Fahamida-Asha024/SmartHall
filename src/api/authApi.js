@@ -6,9 +6,51 @@ import { request } from "./apiClient";
 // ===============================
 
 export async function login(email, password) {
-  return request("/auth/login", { method: "POST", body: { email, password } });
+  return request("/auth/login", {
+    method: "POST",
+    body: {
+      email,
+      password,
+    },
+  });
 }
 
-export async function register(data) {
-  return request("/auth/register", { method: "POST", body: data });
+// ===============================
+// REQUEST REGISTRATION OTP
+// ===============================
+
+export async function requestRegistrationOtp(studentId, email) {
+  return request("/auth/register/request-otp", {
+    method: "POST",
+    body: {
+      studentId,
+      email,
+    },
+  });
+}
+
+// ===============================
+// VERIFY REGISTRATION OTP
+// ===============================
+
+export async function verifyRegistrationOtp(studentId, email, otp) {
+  return request("/auth/register/verify-otp", {
+    method: "POST",
+    body: {
+      studentId,
+      email,
+      otp,
+    },
+  });
+}
+
+// ===============================
+// REGISTER STUDENT
+// ===============================
+
+export async function registerStudent(registrationData) {
+  return request("/auth/register", {
+    method: "POST",
+    body: registrationData,
+  });
 }
