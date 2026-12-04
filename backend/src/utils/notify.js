@@ -29,18 +29,20 @@ export async function notifyUser(
     );
 
     console.log(`Notification sent to user ${userId}`);
+
     return true;
   } catch (err) {
     console.error(
       `User notification failed for user ${userId}:`,
       err.message
     );
+
     return false;
   }
 }
 
 /**
- * Notify every active Hall Authority assigned to a hall.
+ * Notify all active Hall Authorities assigned to a specific hall.
  */
 export async function notifyHallAuthorities(hallId, payload) {
   if (!hallId) {
@@ -50,16 +52,12 @@ export async function notifyHallAuthorities(hallId, payload) {
 
   try {
     const [authorities] = await pool.query(
-      `SELECT id, full_name, hall_id
+      `SELECT id, full_name
        FROM users
        WHERE role = 'Hall Authority'
          AND status = 'Active'
          AND hall_id = ?`,
       [hallId]
-    );
-
-    console.log(
-      `Found ${authorities.length} Hall Authority account(s) for hall ${hallId}`
     );
 
     if (authorities.length === 0) {
@@ -68,13 +66,9 @@ export async function notifyHallAuthorities(hallId, payload) {
     }
 
     const results = await Promise.all(
-      authorities.map(async (authority) => {
-        console.log(
-          `Sending complaint notification to ${authority.full_name} (${authority.id})`
-        );
-
-        return notifyUser(authority.id, payload);
-      })
+      authorities.map((authority) =>
+        notifyUser(authority.id, payload)
+      )
     );
 
     const successful = results.filter(Boolean).length;

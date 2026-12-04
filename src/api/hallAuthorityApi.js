@@ -17,7 +17,9 @@ export async function getMaintenanceStaff() {
   return request("/authority/staff");
 }
 
-
+export async function getAuthorityWorkOrders() {
+  return request("/authority/work-orders");
+}
 export async function assignWork(complaintId, data) {
   return request(`/authority/complaints/${complaintId}/assign`, {
     method: "PATCH",
