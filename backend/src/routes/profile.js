@@ -78,6 +78,7 @@ router.get(
           u.role,
           u.phone,
           u.designation,
+          u.speciality,
           u.hall_id,
           u.profile_picture,
           h.name AS hall_name

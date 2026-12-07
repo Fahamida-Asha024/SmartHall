@@ -17,7 +17,7 @@ import {
 
 /* =====================================================
    CONSTANTS
-===================================================== */
+=====================================================*/
 
 const ROLES = [
   "Student",
@@ -40,7 +40,7 @@ const router = Router();
 
 /* =====================================================
    HELPERS
-===================================================== */
+=====================================================*/
 
 const parseId = (value) => {
   const n = Number(value);
@@ -102,7 +102,10 @@ async function resolveHallId(role, hallName) {
   );
 
   if (!rows.length) {
-    throw new HttpError(400, "Selected hall does not exist.");
+    throw new HttpError(
+      400,
+      "Selected hall does not exist."
+    );
   }
 
   return rows[0].id;
@@ -110,7 +113,8 @@ async function resolveHallId(role, hallName) {
 
 async function assertEmailFree(email, exceptId = null) {
   const [rows] = await pool.query(
-    `SELECT id FROM users
+    `SELECT id
+     FROM users
      WHERE email = ? AND id <> ?`,
     [email, exceptId ?? 0]
   );
@@ -156,7 +160,7 @@ HallMate Administration`,
 /* =====================================================
    GET ALL USERS
    GET /admin/users
-===================================================== */
+=====================================================*/
 
 router.get(
   "/",
@@ -243,7 +247,7 @@ router.get(
 /* =====================================================
    GET SINGLE USER
    GET /admin/users/:id
-===================================================== */
+=====================================================*/
 
 router.get(
   "/:id",
@@ -263,7 +267,7 @@ router.get(
 /* =====================================================
    CREATE USER
    POST /admin/users
-===================================================== */
+=====================================================*/
 
 router.post(
   "/",
@@ -271,14 +275,27 @@ router.post(
     const body = req.body || {};
 
     const fullName = (body.fullName || "").trim();
+
     const email = (body.email || "")
       .trim()
       .toLowerCase();
 
     const role = body.role;
     const status = body.status || "Active";
+
+    // Phone is not required by the Admin form.
+    // Keep the database's existing default value.
     const phone = (body.phone || "").trim();
-    const designation = (body.designation || "").trim();
+
+    const designation =
+      role === "Hall Authority"
+        ? (body.designation || "").trim()
+        : "";
+
+    const speciality =
+      role === "Maintenance Staff"
+        ? (body.speciality || "").trim()
+        : "";
 
     validateUser({
       fullName,
@@ -286,6 +303,20 @@ router.post(
       role,
       status,
     });
+
+    if (role === "Hall Authority" && !designation) {
+      throw new HttpError(
+        400,
+        "Designation is required."
+      );
+    }
+
+    if (role === "Maintenance Staff" && !speciality) {
+      throw new HttpError(
+        400,
+        "Speciality is required."
+      );
+    }
 
     await assertEmailFree(email);
 
@@ -312,9 +343,10 @@ router.post(
          status,
          phone,
          designation,
+         speciality,
          must_change_password
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       [
         fullName,
         email,
@@ -324,6 +356,7 @@ router.post(
         status,
         phone,
         designation,
+        speciality,
       ]
     );
 
@@ -374,7 +407,7 @@ router.post(
 /* =====================================================
    UPDATE USER
    PUT /admin/users/:id
-===================================================== */
+=====================================================*/
 
 router.put(
   "/:id",
@@ -400,13 +433,36 @@ router.put(
     const role = body.role ?? existing.role;
     const status = body.status ?? existing.status;
 
+    // Preserve existing phone if the frontend does not send it.
     const phone = (
       body.phone ?? existing.phone ?? ""
     ).trim();
 
-    const designation = (
-      body.designation ?? existing.designation ?? ""
-    ).trim();
+    const designation =
+      role === "Hall Authority"
+        ? String(
+            body.designation ??
+              (
+                existing.role === role
+                  ? existing.designation
+                  : ""
+              ) ??
+              ""
+          ).trim()
+        : "";
+
+    const speciality =
+      role === "Maintenance Staff"
+        ? String(
+            body.speciality ??
+              (
+                existing.role === role
+                  ? existing.speciality
+                  : ""
+              ) ??
+              ""
+          ).trim()
+        : "";
 
     validateUser({
       fullName,
@@ -414,6 +470,20 @@ router.put(
       role,
       status,
     });
+
+    if (role === "Hall Authority" && !designation) {
+      throw new HttpError(
+        400,
+        "Designation is required."
+      );
+    }
+
+    if (role === "Maintenance Staff" && !speciality) {
+      throw new HttpError(
+        400,
+        "Speciality is required."
+      );
+    }
 
     if (
       isSelf(req, id) &&
@@ -444,7 +514,8 @@ router.put(
          hall_id = ?,
          status = ?,
          phone = ?,
-         designation = ?
+         designation = ?,
+         speciality = ?
        WHERE id = ?`,
       [
         fullName,
@@ -454,6 +525,7 @@ router.put(
         status,
         phone,
         designation,
+        speciality,
         id,
       ]
     );
@@ -474,7 +546,11 @@ router.put(
           ? "User Activated"
           : "User Deactivated",
         String(id),
-        `${status === "Active" ? "Activated" : "Deactivated"} account for ${fullName}`
+        `${
+          status === "Active"
+            ? "Activated"
+            : "Deactivated"
+        } account for ${fullName}`
       );
     }
 
@@ -492,7 +568,7 @@ router.put(
 /* =====================================================
    CHANGE USER STATUS
    PATCH /admin/users/:id/status
-===================================================== */
+=====================================================*/
 
 router.patch(
   "/:id/status",
@@ -535,7 +611,11 @@ router.patch(
         ? "User Activated"
         : "User Deactivated",
       String(id),
-      `${next === "Active" ? "Activated" : "Deactivated"} account for ${existing.full_name}`
+      `${
+        next === "Active"
+          ? "Activated"
+          : "Deactivated"
+      } account for ${existing.full_name}`
     );
 
     res.json(userOut(await findUser(id)));
@@ -545,7 +625,7 @@ router.patch(
 /* =====================================================
    RESET USER PASSWORD
    POST /admin/users/:id/reset-password
-===================================================== */
+=====================================================*/
 
 router.post(
   "/:id/reset-password",
@@ -565,13 +645,9 @@ router.post(
       10
     );
 
-    // Save old hash to allow rollback if email fails.
-    const [updateResult] = await pool.query(
+    await pool.query(
       `UPDATE users
-       SET password_hash = ?,
-           must_change_password = 1,
-           reset_token_hash = NULL,
-           reset_token_expires = NULL
+       SET password_hash = ?, must_change_password = 1
        WHERE id = ?`,
       [passwordHash, id]
     );
@@ -589,16 +665,9 @@ router.post(
         err.message
       );
 
-      // Do not leave the account with an unknown password.
-      // Restore the previous password hash.
-      await pool.query(
-        "UPDATE users SET password_hash = ? WHERE id = ?",
-        [existing.password_hash, id]
-      );
-
       throw new HttpError(
         500,
-        "Password reset email could not be sent. The previous password has been restored."
+        "Password was reset, but the email could not be sent. Please check SMTP configuration."
       );
     }
 
@@ -611,7 +680,7 @@ router.post(
 
     res.json({
       message:
-        "Password reset successfully. Temporary password sent by email.",
+        "Password reset and temporary password sent successfully.",
     });
   })
 );
@@ -619,7 +688,7 @@ router.post(
 /* =====================================================
    DELETE USER
    DELETE /admin/users/:id
-===================================================== */
+=====================================================*/
 
 router.delete(
   "/:id",
