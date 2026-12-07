@@ -1,172 +1,98 @@
-import { request, USE_MOCK } from "./apiClient";
-import {
-  mockAdmin,
-  mockUsers,
-  mockHalls,
-  mockRolePermissions,
-  mockCategories,
-  mockPriorityLevels,
-  mockComplaintStatusesConfig,
-  mockAdminNotifications,
-  mockAuditLog,
-  mockNotificationSettings,
-  mockComplaintsByCategory,
-  mockComplaintsByPriority,
-  mockComplaintsOverTime,
-  mockResolutionStats,
-  mockSystemComplaintCounts,
-  getSystemStats,
-} from "../mockAdminData";
+
+import { request } from "./apiClient";
 
 /* ==================================================================
    HallMate — Admin API
-
-   Prottek function er duita part:
-     1. USE_MOCK true  -> niche-er in-memory mock data diye kaj kore
-     2. USE_MOCK false -> real backend endpoint e request pathay
-
-   Backend korar por .env e VITE_USE_MOCK=false kore din.
-   Response shape gula prottek function er upore comment kora ache.
+   All functions use the real backend.
 ================================================================== */
-
-const delay = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
-const clone = (value) => JSON.parse(JSON.stringify(value));
-
-// ---------------- mock database (session-er moddhe persist kore) ----------------
-const db = {
-  users: clone(mockUsers),
-  notifications: clone(mockAdminNotifications),
-  config: {
-    categories: clone(mockCategories),
-    priorities: clone(mockPriorityLevels),
-    statuses: clone(mockComplaintStatusesConfig),
-  },
-  rolePermissions: Object.fromEntries(
-    Object.entries(mockRolePermissions).map(([role, perms]) => [
-      role,
-      perms.map((label) => ({ label, enabled: true })),
-    ])
-  ),
-  notificationEvents: clone(mockNotificationSettings),
-  settings: {
-    complaint: {
-      maxAttachments: 5,
-      maxFileSizeMb: 5,
-      allowedFormats: "JPG, PNG",
-      allowReopening: true,
-      reopenWindowDays: 7,
-    },
-    account: {
-      minPasswordLength: 8,
-      requireEmailVerification: true,
-      autoActivateAccounts: false,
-      sessionTimeoutMinutes: 60,
-    },
-    notification: { emailNotifications: true, inAppNotifications: true },
-  },
-  admin: clone(mockAdmin),
-};
-
-const CONFIG_PREFIX = { categories: "CAT", priorities: "PR", statuses: "ST" };
 
 /* ==================================================================
-   USERS  (Users / Hall Authorities / Maintenance Staff — same API,
-   role query parameter diye alada kora hoy)
+   USERS
 ================================================================== */
 
 /**
- * GET /admin/users?role=&search=&status=&hall=&page=&pageSize=
+ * GET /admin/users
+ * Query: role, search, status, hall, page, pageSize
  * Response: { items: User[], total: number }
- * User: { id, fullName, email, role, hall, status, createdAt, lastActive }
  */
-export async function getUsers({ role, search, status, hall, page = 1, pageSize = 6 } = {}) {
-  if (!USE_MOCK) {
-    return request("/admin/users", { params: { role, search, status, hall, page, pageSize } });
-  }
-  await delay();
-  let result = [...db.users];
-  if (role && role !== "All") result = result.filter((u) => u.role === role);
-  if (status && status !== "All") result = result.filter((u) => u.status === status);
-  if (hall && hall !== "All") result = result.filter((u) => u.hall === hall);
-  if (search?.trim()) {
-    const q = search.trim().toLowerCase();
-    result = result.filter(
-      (u) => u.fullName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)
-    );
-  }
-  result.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  return {
-    items: clone(result.slice((page - 1) * pageSize, page * pageSize)),
-    total: result.length,
-  };
+export async function getUsers({
+  role,
+  search,
+  status,
+  hall,
+  page = 1,
+  pageSize = 6,
+} = {}) {
+  return request("/admin/users", {
+    params: { role, search, status, hall, page, pageSize },
+  });
 }
 
 /**
- * POST /admin/users      body: { fullName, email, role, hall, status }
- * Response: User (created)   | 409 { message } jodi email already thake
+ * POST /admin/users
+ * Body:
+ * {
+ *   fullName, email, role, phone,
+ *   designation, hall, status
+ * }
+ *
+ * For Hall Authority and Maintenance Staff,
+ * the backend sends an account activation email.
  */
 export async function createUser(data) {
-  if (!USE_MOCK) return request("/admin/users", { method: "POST", body: data });
-  await delay();
-  if (db.users.some((u) => u.email.toLowerCase() === data.email.toLowerCase())) {
-    throw new Error("A user with this email already exists.");
-  }
-  const user = {
-    ...data,
-    id: `USR-${Date.now()}`,
-    createdAt: new Date().toISOString(),
-    lastActive: new Date().toISOString(),
-    status: data.status || "Active",
-  };
-  db.users.push(user);
-  return clone(user);
+  return request("/admin/users", {
+    method: "POST",
+    body: data,
+  });
 }
 
-/** PUT /admin/users/:id   body: same as create   Response: User (updated) */
+/**
+ * PUT /admin/users/:id
+ */
 export async function updateUser(id, data) {
-  if (!USE_MOCK) return request(`/admin/users/${id}`, { method: "PUT", body: data });
-  await delay();
-  if (db.users.some((u) => u.id !== id && u.email.toLowerCase() === data.email.toLowerCase())) {
-    throw new Error("A user with this email already exists.");
-  }
-  const index = db.users.findIndex((u) => u.id === id);
-  if (index === -1) throw new Error("User not found.");
-  db.users[index] = { ...db.users[index], ...data, id };
-  return clone(db.users[index]);
+  return request(`/admin/users/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: data,
+  });
 }
 
-/** PATCH /admin/users/:id/status   body: { status: "Active" | "Inactive" }   Response: User */
+/**
+ * PATCH /admin/users/:id/status
+ * Body: { status: "Active" | "Inactive" }
+ */
 export async function setUserStatus(id, status) {
-  if (!USE_MOCK) return request(`/admin/users/${id}/status`, { method: "PATCH", body: { status } });
-  await delay();
-  const user = db.users.find((u) => u.id === id);
-  if (!user) throw new Error("User not found.");
-  if (user.id === db.admin.id) throw new Error("You cannot change your own account status.");
-  user.status = status;
-  return clone(user);
+  return request(`/admin/users/${encodeURIComponent(id)}/status`, {
+    method: "PATCH",
+    body: { status },
+  });
 }
 
-/** DELETE /admin/users/:id   Response: 204 */
+/**
+ * DELETE /admin/users/:id
+ */
 export async function deleteUser(id) {
-  if (!USE_MOCK) return request(`/admin/users/${id}`, { method: "DELETE" });
-  await delay();
-  if (id === db.admin.id) throw new Error("You cannot delete your own account.");
-  db.users = db.users.filter((u) => u.id !== id);
-  return null;
+  return request(`/admin/users/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }
 
-/** POST /admin/users/:id/reset-password   Response: { message } (email e reset link jabe) */
+/**
+ * POST /admin/users/:id/reset-password
+ * Sends a password reset link.
+ */
 export async function resetUserPassword(id) {
-  if (!USE_MOCK) return request(`/admin/users/${id}/reset-password`, { method: "POST" });
-  await delay();
-  return { message: "Password reset link sent." };
+  return request(
+    `/admin/users/${encodeURIComponent(id)}/reset-password`,
+    { method: "POST" }
+  );
 }
 
-/** GET /admin/halls   Response: string[]  (hall er nam) */
+/**
+ * GET /admin/halls
+ * Expected response: string[] or the shape supported by the page.
+ */
 export async function getHalls() {
-  if (!USE_MOCK) return request("/admin/halls");
-  await delay(50);
-  return [...mockHalls];
+  return request("/admin/halls");
 }
 
 /* ==================================================================
@@ -175,59 +101,39 @@ export async function getHalls() {
 
 /**
  * GET /admin/dashboard
- * Response: {
- *   userStats: { totalUsers, totalStudents, totalHallAuthorities,
- *                totalMaintenanceStaff, activeUsers, inactiveUsers },
- *   complaintCounts: { total, pending, inProgress, resolved, closed, reopened },
- *   recentUsers: User[]   (latest 5),
- *   recentActivity: AuditLog[]   (latest 5)
- * }
  */
 export async function getDashboard() {
-  if (!USE_MOCK) return request("/admin/dashboard");
-  await delay();
-  return clone({
-    userStats: getSystemStats(db.users),
-    complaintCounts: mockSystemComplaintCounts,
-    recentUsers: [...db.users]
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-      .slice(0, 5),
-    recentActivity: [...mockAuditLog]
-      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-      .slice(0, 5),
-  });
+  return request("/admin/dashboard");
 }
 
 /* ==================================================================
-   NOTIFICATIONS (admin-er inbox)
+   ADMIN NOTIFICATIONS
 ================================================================== */
 
 /**
  * GET /admin/notifications
- * Response: Notification[]  { id, type, title, message, timestamp, read }
- * type: "user" | "alert" | "system" | "report"
  */
 export async function getNotifications() {
-  if (!USE_MOCK) return request("/admin/notifications");
-  await delay();
-  return clone(db.notifications);
+  return request("/admin/notifications");
 }
 
-/** PATCH /admin/notifications/:id/read   Response: 204 */
+/**
+ * PATCH /admin/notifications/:id/read
+ */
 export async function markNotificationRead(id) {
-  if (!USE_MOCK) return request(`/admin/notifications/${id}/read`, { method: "PATCH" });
-  await delay(100);
-  const n = db.notifications.find((item) => item.id === id);
-  if (n) n.read = true;
-  return null;
+  return request(
+    `/admin/notifications/${encodeURIComponent(id)}/read`,
+    { method: "PATCH" }
+  );
 }
 
-/** PATCH /admin/notifications/read-all   Response: 204 */
+/**
+ * PATCH /admin/notifications/read-all
+ */
 export async function markAllNotificationsRead() {
-  if (!USE_MOCK) return request("/admin/notifications/read-all", { method: "PATCH" });
-  await delay(100);
-  db.notifications.forEach((n) => { n.read = true; });
-  return null;
+  return request("/admin/notifications/read-all", {
+    method: "PATCH",
+  });
 }
 
 /* ==================================================================
@@ -236,105 +142,106 @@ export async function markAllNotificationsRead() {
 
 /**
  * GET /admin/settings
- * Response: {
- *   complaint: { maxAttachments, maxFileSizeMb, allowedFormats, allowReopening, reopenWindowDays },
- *   account: { minPasswordLength, requireEmailVerification, autoActivateAccounts, sessionTimeoutMinutes },
- *   notification: { emailNotifications, inAppNotifications }
- * }
  */
 export async function getSystemSettings() {
-  if (!USE_MOCK) return request("/admin/settings");
-  await delay();
-  return clone(db.settings);
+  return request("/admin/settings");
 }
 
-/** PUT /admin/settings   body: same shape as GET   Response: same shape */
+/**
+ * PUT /admin/settings
+ */
 export async function updateSystemSettings(data) {
-  if (!USE_MOCK) return request("/admin/settings", { method: "PUT", body: data });
-  await delay();
-  db.settings = clone(data);
-  return clone(db.settings);
+  return request("/admin/settings", {
+    method: "PUT",
+    body: data,
+  });
 }
 
-/** GET /admin/notification-events   Response: { key, label, enabled }[] */
+/**
+ * GET /admin/notification-events
+ */
 export async function getNotificationEvents() {
-  if (!USE_MOCK) return request("/admin/notification-events");
-  await delay();
-  return clone(db.notificationEvents);
+  return request("/admin/notification-events");
 }
 
-/** PUT /admin/notification-events   body: { key, label, enabled }[]   Response: same */
+/**
+ * PUT /admin/notification-events
+ */
 export async function updateNotificationEvents(events) {
-  if (!USE_MOCK) return request("/admin/notification-events", { method: "PUT", body: events });
-  await delay();
-  db.notificationEvents = clone(events);
-  return clone(db.notificationEvents);
+  return request("/admin/notification-events", {
+    method: "PUT",
+    body: events,
+  });
 }
 
 /* ==================================================================
-   COMPLAINT CONFIG — resource: "categories" | "priorities" | "statuses"
-   Item: { id, name, description?, active }
+   COMPLAINT CONFIGURATION
+   Resources: categories | priorities | statuses
 ================================================================== */
 
-/** GET /admin/config/:resource   Response: Item[] */
+/**
+ * GET /admin/config/:resource
+ */
 export async function getConfigItems(resource) {
-  if (!USE_MOCK) return request(`/admin/config/${resource}`);
-  await delay();
-  return clone(db.config[resource]);
+  return request(`/admin/config/${encodeURIComponent(resource)}`);
 }
 
-/** POST /admin/config/:resource   body: { name, description, active }   Response: Item */
+/**
+ * POST /admin/config/:resource
+ */
 export async function createConfigItem(resource, data) {
-  if (!USE_MOCK) return request(`/admin/config/${resource}`, { method: "POST", body: data });
-  await delay();
-  if (db.config[resource].some((i) => i.name.toLowerCase() === data.name.toLowerCase())) {
-    throw new Error(`"${data.name}" already exists.`);
-  }
-  const item = { ...data, id: `${CONFIG_PREFIX[resource]}-${Date.now()}` };
-  db.config[resource].push(item);
-  return clone(item);
+  return request(`/admin/config/${encodeURIComponent(resource)}`, {
+    method: "POST",
+    body: data,
+  });
 }
 
-/** PUT /admin/config/:resource/:id   body: { name, description, active }   Response: Item */
+/**
+ * PUT /admin/config/:resource/:id
+ */
 export async function updateConfigItem(resource, id, data) {
-  if (!USE_MOCK) return request(`/admin/config/${resource}/${id}`, { method: "PUT", body: data });
-  await delay();
-  const index = db.config[resource].findIndex((i) => i.id === id);
-  if (index === -1) throw new Error("Item not found.");
-  db.config[resource][index] = { ...db.config[resource][index], ...data, id };
-  return clone(db.config[resource][index]);
+  return request(
+    `/admin/config/${encodeURIComponent(resource)}/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      body: data,
+    }
+  );
 }
 
-/** DELETE /admin/config/:resource/:id   Response: 204 */
+/**
+ * DELETE /admin/config/:resource/:id
+ */
 export async function deleteConfigItem(resource, id) {
-  if (!USE_MOCK) return request(`/admin/config/${resource}/${id}`, { method: "DELETE" });
-  await delay();
-  db.config[resource] = db.config[resource].filter((i) => i.id !== id);
-  return null;
+  return request(
+    `/admin/config/${encodeURIComponent(resource)}/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
 }
 
 /* ==================================================================
    ROLES & PERMISSIONS
 ================================================================== */
 
-/** GET /admin/roles   Response: { [role]: { label, enabled }[] } */
+/**
+ * GET /admin/roles
+ */
 export async function getRolePermissions() {
-  if (!USE_MOCK) return request("/admin/roles");
-  await delay();
-  return clone(db.rolePermissions);
+  return request("/admin/roles");
 }
 
-/** PUT /admin/roles/:role   body: { permissions: { label, enabled }[] }   Response: same list */
+/**
+ * PUT /admin/roles/:role
+ * Body: { permissions: [{ label, enabled }] }
+ */
 export async function updateRolePermissions(role, permissions) {
-  if (!USE_MOCK) {
-    return request(`/admin/roles/${encodeURIComponent(role)}`, {
+  return request(
+    `/admin/roles/${encodeURIComponent(role)}`,
+    {
       method: "PUT",
       body: { permissions },
-    });
-  }
-  await delay();
-  db.rolePermissions[role] = clone(permissions);
-  return clone(db.rolePermissions[role]);
+    }
+  );
 }
 
 /* ==================================================================
@@ -342,47 +249,36 @@ export async function updateRolePermissions(role, permissions) {
 ================================================================== */
 
 /**
- * GET /admin/audit-log?search=&role=&action=&startDate=&endDate=&page=&pageSize=
- * Response: { items: AuditLog[], total: number }
- * AuditLog: { id, timestamp, user, role, action, entityId, description }
+ * GET /admin/audit-log
+ * Query: search, role, action, startDate, endDate, page, pageSize
  */
 export async function getAuditLog({
-  search, role, action, startDate, endDate, page = 1, pageSize = 8,
+  search,
+  role,
+  action,
+  startDate,
+  endDate,
+  page = 1,
+  pageSize = 8,
 } = {}) {
-  if (!USE_MOCK) {
-    return request("/admin/audit-log", {
-      params: { search, role, action, startDate, endDate, page, pageSize },
-    });
-  }
-  await delay();
-  let result = [...mockAuditLog];
-  if (search?.trim()) {
-    const q = search.trim().toLowerCase();
-    result = result.filter(
-      (l) =>
-        l.user.toLowerCase().includes(q) ||
-        l.description.toLowerCase().includes(q) ||
-        l.entityId.toLowerCase().includes(q)
-    );
-  }
-  if (role && role !== "All") result = result.filter((l) => l.role === role);
-  if (action && action !== "All") result = result.filter((l) => l.action === action);
-  if (startDate) result = result.filter((l) => new Date(l.timestamp) >= new Date(startDate));
-  if (endDate) {
-    result = result.filter((l) => new Date(l.timestamp) <= new Date(`${endDate}T23:59:59`));
-  }
-  result.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-  return {
-    items: clone(result.slice((page - 1) * pageSize, page * pageSize)),
-    total: result.length,
-  };
+  return request("/admin/audit-log", {
+    params: {
+      search,
+      role,
+      action,
+      startDate,
+      endDate,
+      page,
+      pageSize,
+    },
+  });
 }
 
-/** GET /admin/audit-log/actions   Response: string[]  (filter dropdown er jonno) */
+/**
+ * GET /admin/audit-log/actions
+ */
 export async function getAuditActions() {
-  if (!USE_MOCK) return request("/admin/audit-log/actions");
-  await delay(50);
-  return [...new Set(mockAuditLog.map((l) => l.action))];
+  return request("/admin/audit-log/actions");
 }
 
 /* ==================================================================
@@ -390,24 +286,12 @@ export async function getAuditActions() {
 ================================================================== */
 
 /**
- * GET /admin/reports?startDate=&endDate=
- * Response: {
- *   counts: { total, pending, inProgress, resolved, closed, reopened },
- *   resolutionStats: { resolutionRate, avgResolutionTimeDays, reopenedRate, overdueRate },
- *   byCategory: { category, count }[],
- *   byPriority: { priority, count }[],
- *   overTime: { month, submitted, resolved }[]
- * }
+ * GET /admin/reports
+ * Query: startDate, endDate
  */
 export async function getReports({ startDate, endDate } = {}) {
-  if (!USE_MOCK) return request("/admin/reports", { params: { startDate, endDate } });
-  await delay();
-  return clone({
-    counts: mockSystemComplaintCounts,
-    resolutionStats: mockResolutionStats,
-    byCategory: mockComplaintsByCategory,
-    byPriority: mockComplaintsByPriority,
-    overTime: mockComplaintsOverTime,
+  return request("/admin/reports", {
+    params: { startDate, endDate },
   });
 }
 
@@ -417,31 +301,32 @@ export async function getReports({ startDate, endDate } = {}) {
 
 /**
  * GET /admin/profile
- * Response: { id, fullName, email, phone, designation, role, accountStatus, profilePicture }
  */
 export async function getAdminProfile() {
-  if (!USE_MOCK) return request("/admin/profile");
-  await delay(100);
-  return clone(db.admin);
+  return request("/admin/profile");
 }
 
-/** PUT /admin/profile   body: { phone }   Response: Profile */
+/**
+ * PUT /admin/profile
+ * Body: { phone }
+ */
 export async function updateAdminProfile(data) {
-  if (!USE_MOCK) return request("/admin/profile", { method: "PUT", body: data });
-  await delay();
-  db.admin = { ...db.admin, ...data };
-  return clone(db.admin);
+  return request("/admin/profile", {
+    method: "PUT",
+    body: data,
+  });
 }
 
-/** POST /admin/profile/change-password   body: { currentPassword, newPassword }   Response: 204 */
-export async function changeAdminPassword({ currentPassword, newPassword }) {
-  if (!USE_MOCK) {
-    return request("/admin/profile/change-password", {
-      method: "POST",
-      body: { currentPassword, newPassword },
-    });
-  }
-  await delay();
-  if (!currentPassword || !newPassword) throw new Error("Both passwords are required.");
-  return null;
+/**
+ * POST /admin/profile/change-password
+ * Body: { currentPassword, newPassword }
+ */
+export async function changeAdminPassword({
+  currentPassword,
+  newPassword,
+}) {
+  return request("/admin/profile/change-password", {
+    method: "POST",
+    body: { currentPassword, newPassword },
+  });
 }

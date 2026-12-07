@@ -1,43 +1,99 @@
+
 import React from "react";
 import { Route, Navigate } from "react-router-dom";
 
 import HallAuthorityLayout from "../layouts/HallAuthorityLayout";
+
+// Dashboard
 import HallAuthorityDashboardPage from "../pages/hall-authority/HallAuthorityDashboardPage";
+
+// Complaints
 import AllComplaintsPage from "../pages/hall-authority/AllComplaintsPage";
-import PendingComplaintsPage from "../pages/hall-authority/PendingComplaintsPage";
 import ComplaintDetailsPage from "../pages/hall-authority/ComplaintDetailsPage";
+
+// Maintenance
+import MaintenanceStaffPage from "../pages/hall-authority/MaintenanceStaffPage";
 import WorkOrdersPage from "../pages/hall-authority/WorkOrdersPage";
 import AssignWorkPage from "../pages/hall-authority/AssignWorkPage";
 import WorkOrderDetailsPage from "../pages/hall-authority/WorkOrderDetailsPage";
 import CompletedWorkPage from "../pages/hall-authority/CompletedWorkPage";
+
+// Reports
 import ReportsPage from "../pages/hall-authority/ReportsPage";
+
+// Account
 import HallAuthorityNotificationsPage from "../pages/hall-authority/HallAuthorityNotificationsPage";
 import HallAuthorityProfilePage from "../pages/hall-authority/HallAuthorityProfilePage";
 
-export default function hallAuthorityRoutes() {
+export default function HallAuthorityRoutes() {
   return (
-    <Route path="/hall-authority" element={<HallAuthorityLayout />}>
+    <Route
+      path="/hall-authority"
+      element={<HallAuthorityLayout />}
+    >
       <Route index element={<Navigate to="dashboard" replace />} />
 
-      <Route path="dashboard" element={<HallAuthorityDashboardPage />} />
+      {/* Dashboard */}
+      <Route
+        path="dashboard"
+        element={<HallAuthorityDashboardPage />}
+      />
 
       {/* Complaints */}
-      <Route path="complaints" element={<AllComplaintsPage />} />
-      <Route path="complaints/pending" element={<PendingComplaintsPage />} />
-      <Route path="complaints/:id" element={<ComplaintDetailsPage />} />
+      <Route
+        path="complaints"
+        element={<AllComplaintsPage />}
+      />
+
+      <Route
+        path="complaints/:id"
+        element={<ComplaintDetailsPage />}
+      />
 
       {/* Maintenance */}
-      <Route path="work-orders" element={<WorkOrdersPage />} />
-      <Route path="work-orders/:id" element={<WorkOrderDetailsPage />} />
-      <Route path="assign-work" element={<AssignWorkPage />} />
-      <Route path="completed-work" element={<CompletedWorkPage />} />
+      <Route
+        path="maintenance-staff"
+        element={<MaintenanceStaffPage />}
+      />
 
-      {/* Monitoring */}
-      <Route path="reports" element={<ReportsPage />} />
+      {/* Existing routes retained temporarily */}
+      <Route
+        path="work-orders"
+        element={<WorkOrdersPage />}
+      />
 
-      {/* Account */}
-      <Route path="notifications" element={<HallAuthorityNotificationsPage />} />
-      <Route path="profile" element={<HallAuthorityProfilePage />} />
+      <Route
+        path="work-orders/:id"
+        element={<WorkOrderDetailsPage />}
+      />
+
+      <Route
+        path="assign-work"
+        element={<AssignWorkPage />}
+      />
+
+      <Route
+        path="completed-work"
+        element={<CompletedWorkPage />}
+      />
+
+      {/* Reports */}
+      <Route
+        path="reports"
+        element={<ReportsPage />}
+      />
+
+      {/* Notifications */}
+      <Route
+        path="notifications"
+        element={<HallAuthorityNotificationsPage />}
+      />
+
+      {/* Profile */}
+      <Route
+        path="profile"
+        element={<HallAuthorityProfilePage />}
+      />
     </Route>
   );
 }

@@ -16,6 +16,20 @@ export async function login(email, password) {
 }
 
 // ===============================
+// ACTIVATE STAFF ACCOUNT
+// ===============================
+
+export async function activateAccount(token, password) {
+  return request("/auth/activate-account", {
+    method: "POST",
+    body: {
+      token,
+      password,
+    },
+  });
+}
+
+// ===============================
 // REQUEST REGISTRATION OTP
 // ===============================
 

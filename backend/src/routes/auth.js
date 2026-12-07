@@ -13,6 +13,7 @@ import HttpError from "../utils/HttpError.js";
 
 import {
   createHmac,
+  createHash,
   randomInt,
   timingSafeEqual,
 } from "node:crypto";
@@ -39,6 +40,15 @@ const otpRequestLimiter = rateLimit({
   },
 });
 
+// Account activation rate limiter
+const activationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: {
+    message: "Too many activation attempts. Please try again later.",
+  },
+});
+
 /**
  * POST /auth/login
  * Body: { email, password }
@@ -47,18 +57,43 @@ router.post(
   "/login",
   loginLimiter,
   asyncHandler(async (req, res) => {
-    const email = String(req.body.email || "").trim().toLowerCase();
+    const email = String(req.body.email || "")
+      .trim()
+      .toLowerCase();
+
     const password = String(req.body.password || "");
 
     const [rows] = await pool.query(
-      "SELECT id, password_hash, status FROM users WHERE email = ?",
+      `SELECT
+        id,
+        password_hash,
+        status,
+        account_activated,
+        role
+       FROM users
+       WHERE email = ?
+       LIMIT 1`,
       [email]
     );
 
     const row = rows[0];
 
-    const ok =
-      row && (await bcrypt.compare(password, row.password_hash));
+    if (!row) {
+      throw new HttpError(401, "Invalid email or password.");
+    }
+
+    // Staff must activate their account before logging in.
+    if (Number(row.account_activated) !== 1) {
+      throw new HttpError(
+        403,
+        "Your account is not activated. Please use the activation link sent to your email."
+      );
+    }
+
+    const ok = await bcrypt.compare(
+      password,
+      row.password_hash
+    );
 
     if (!ok) {
       throw new HttpError(401, "Invalid email or password.");
@@ -91,6 +126,145 @@ router.post(
 );
 
 /**
+ * POST /auth/activate-account
+ *
+ * Body: { token, password }
+ *
+ * Staff opens the activation link and creates their password.
+ */
+router.post(
+  "/activate-account",
+  activationLimiter,
+  asyncHandler(async (req, res) => {
+    const token = String(req.body.token || "").trim();
+    const password = String(req.body.password || "");
+
+    // Validate token
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+      throw new HttpError(
+        400,
+        "Invalid activation link."
+      );
+    }
+
+    // Validate password
+    if (
+      password.length < 8 ||
+      Buffer.byteLength(password, "utf8") > 72
+    ) {
+      throw new HttpError(
+        400,
+        "Password must be at least 8 characters and no more than 72 bytes."
+      );
+    }
+
+    // Hash the token before database lookup.
+    const tokenHash = createHash("sha256")
+      .update(token)
+      .digest("hex");
+
+    const connection = await pool.getConnection();
+    let transactionOpen = false;
+
+    try {
+      await connection.beginTransaction();
+      transactionOpen = true;
+
+      // Lock the account to prevent simultaneous token reuse.
+      const [rows] = await connection.query(
+        `SELECT
+          id,
+          role,
+          status,
+          account_activated,
+          activation_token_expires,
+          (
+            activation_token_expires <= UTC_TIMESTAMP()
+          ) AS is_expired
+         FROM users
+         WHERE activation_token_hash = ?
+         LIMIT 1
+         FOR UPDATE`,
+        [tokenHash]
+      );
+
+      if (!rows.length) {
+        throw new HttpError(
+          400,
+          "Invalid or already used activation link."
+        );
+      }
+
+      const user = rows[0];
+
+      if (
+        user.role !== "Hall Authority" &&
+        user.role !== "Maintenance Staff"
+      ) {
+        throw new HttpError(
+          400,
+          "This account cannot use staff activation."
+        );
+      }
+
+      if (Number(user.account_activated) === 1) {
+        throw new HttpError(
+          400,
+          "This account has already been activated."
+        );
+      }
+
+      if (!user.activation_token_expires ||
+          Number(user.is_expired) === 1) {
+        throw new HttpError(
+          400,
+          "Your activation link has expired. Please contact the administrator."
+        );
+      }
+
+      if (user.status !== "Active") {
+        throw new HttpError(
+          403,
+          "Your account is currently inactive. Please contact the administrator."
+        );
+      }
+
+      // Hash the password.
+      const passwordHash = await bcrypt.hash(password, 12);
+
+      // Activate account and invalidate the token.
+      await connection.query(
+        `UPDATE users
+         SET password_hash = ?,
+             account_activated = 1,
+             activation_token_hash = NULL,
+             activation_token_expires = NULL,
+             must_change_password = 0
+         WHERE id = ?`,
+        [passwordHash, user.id]
+      );
+
+      await connection.commit();
+      transactionOpen = false;
+
+      res.status(200).json({
+        message: "Your account has been activated successfully. You can now log in.",
+      });
+
+    } catch (error) {
+      if (transactionOpen) {
+        await connection.rollback();
+      }
+
+      throw error;
+
+    } finally {
+      connection.release();
+    }
+  })
+);
+
+/**
  * POST /auth/register/request-otp
  * Body: { studentId, email }
  */
@@ -101,7 +275,6 @@ router.post(
     const studentId = String(req.body.studentId || "").trim();
     const email = String(req.body.email || "").trim().toLowerCase();
 
-    // 1. Validate input
     if (!studentId || !email) {
       throw new HttpError(
         400,
@@ -120,7 +293,6 @@ router.post(
       );
     }
 
-    // 2. Check duplicate email
     const [existingEmail] = await pool.query(
       "SELECT id FROM users WHERE email = ?",
       [email]
@@ -133,7 +305,6 @@ router.post(
       );
     }
 
-    // 3. Check duplicate student ID
     const [existingStudent] = await pool.query(
       "SELECT id FROM student_profiles WHERE student_id = ?",
       [studentId]
@@ -146,7 +317,6 @@ router.post(
       );
     }
 
-    // 4. Check pending verification and resend cooldown
     const [pending] = await pool.query(
       `SELECT email, student_id,
               TIMESTAMPDIFF(
@@ -181,7 +351,6 @@ router.post(
       }
     }
 
-    // 5. Generate secure six-digit OTP
     const otp = String(randomInt(100000, 1000000));
 
     const secret = process.env.OTP_SECRET;
@@ -190,12 +359,10 @@ router.post(
       throw new Error("OTP_SECRET is not configured.");
     }
 
-    // 6. Hash OTP using HMAC
     const otpHash = createHmac("sha256", secret)
       .update(`${email}:${studentId}:${otp}`)
       .digest("hex");
 
-    // 7. Save OTP (expires in 10 minutes)
     await pool.query(
       `INSERT INTO email_verifications
         (
@@ -223,7 +390,6 @@ router.post(
       [email, studentId, otpHash]
     );
 
-    // 8. Send OTP email
     await sendMail({
       to: email,
       subject: "SmartHall - Email Verification",
@@ -257,7 +423,6 @@ router.post(
     const email = String(req.body.email || "").trim().toLowerCase();
     const otp = String(req.body.otp || "").trim();
 
-    // 1. Validate input
     if (!studentId || !email || !otp) {
       throw new HttpError(
         400,
@@ -285,7 +450,6 @@ router.post(
       throw new Error("OTP_SECRET is not configured.");
     }
 
-    // 2. Start database transaction
     const connection = await pool.getConnection();
     let transactionOpen = false;
 
@@ -293,7 +457,6 @@ router.post(
       await connection.beginTransaction();
       transactionOpen = true;
 
-      // 3. Lock verification record
       const [rows] = await connection.query(
         `SELECT
             email,
@@ -318,7 +481,6 @@ router.post(
 
       const record = rows[0];
 
-      // 4. Check already verified
       if (record.verified_at) {
         throw new HttpError(
           409,
@@ -326,7 +488,6 @@ router.post(
         );
       }
 
-      // 5. Check maximum attempts
       if (Number(record.attempts) >= 5) {
         throw new HttpError(
           429,
@@ -334,7 +495,6 @@ router.post(
         );
       }
 
-      // 6. Check expiration
       if (Number(record.is_expired) === 1) {
         throw new HttpError(
           400,
@@ -342,7 +502,6 @@ router.post(
         );
       }
 
-      // 7. Hash submitted OTP
       const submittedHash = createHmac("sha256", secret)
         .update(`${email}:${studentId}:${otp}`)
         .digest();
@@ -352,7 +511,6 @@ router.post(
         "hex"
       );
 
-      // 8. Secure hash comparison
       const isValid =
         storedHash.length === submittedHash.length &&
         timingSafeEqual(storedHash, submittedHash);
@@ -377,7 +535,6 @@ router.post(
         );
       }
 
-      // 9. Mark email as verified
       await connection.query(
         `UPDATE email_verifications
          SET verified_at = UTC_TIMESTAMP()
@@ -430,7 +587,6 @@ router.post(
         ? null
         : Number(req.body.hallId);
 
-    // 1. Validate required fields
     if (
       !fullName ||
       !email ||
@@ -448,7 +604,6 @@ router.post(
       );
     }
 
-    // 2. Validate field lengths
     if (
       fullName.length > 100 ||
       email.length > 150 ||
@@ -472,10 +627,13 @@ router.post(
       );
     }
 
-    if (password.length < 8 || password.length > 72) {
+    if (
+      password.length < 8 ||
+      Buffer.byteLength(password, "utf8") > 72
+    ) {
       throw new HttpError(
         400,
-        "Password must be between 8 and 72 characters."
+        "Password must be at least 8 characters and no more than 72 bytes."
       );
     }
 
@@ -489,10 +647,8 @@ router.post(
       );
     }
 
-    // 3. Hash password
     const passwordHash = await bcrypt.hash(password, 12);
 
-    // 4. Start transaction
     const connection = await pool.getConnection();
     let transactionOpen = false;
 
@@ -500,7 +656,6 @@ router.post(
       await connection.beginTransaction();
       transactionOpen = true;
 
-      // 5. Check email verification
       const [verification] = await connection.query(
         `SELECT email, student_id, verified_at
          FROM email_verifications
@@ -520,7 +675,6 @@ router.post(
         );
       }
 
-      // 6. Check duplicate email
       const [existingEmail] = await connection.query(
         "SELECT id FROM users WHERE email = ? LIMIT 1",
         [email]
@@ -533,7 +687,6 @@ router.post(
         );
       }
 
-      // 7. Check duplicate student ID
       const [existingStudent] = await connection.query(
         "SELECT id FROM student_profiles WHERE student_id = ? LIMIT 1",
         [studentId]
@@ -546,7 +699,6 @@ router.post(
         );
       }
 
-      // 8. Validate selected hall
       if (hallId !== null) {
         const [hall] = await connection.query(
           "SELECT id FROM halls WHERE id = ? LIMIT 1",
@@ -561,7 +713,6 @@ router.post(
         }
       }
 
-      // 9. Create user account
       const [userResult] = await connection.query(
         `INSERT INTO users
           (
@@ -586,7 +737,6 @@ router.post(
 
       const userId = userResult.insertId;
 
-      // 10. Create student profile
       await connection.query(
         `INSERT INTO student_profiles
           (
@@ -608,14 +758,12 @@ router.post(
         ]
       );
 
-      // 11. Delete used verification record
       await connection.query(
         `DELETE FROM email_verifications
          WHERE email = ? AND student_id = ?`,
         [email, studentId]
       );
 
-      // 12. Commit transaction
       await connection.commit();
       transactionOpen = false;
 
