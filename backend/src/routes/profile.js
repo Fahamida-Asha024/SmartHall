@@ -81,9 +81,15 @@ router.get(
           u.speciality,
           u.hall_id,
           u.profile_picture,
-          h.name AS hall_name
+          h.name AS hall_name,
+          sp.student_id,
+          sp.session,
+          sp.department,
+          sp.block,
+          sp.room_number
        FROM users u
        LEFT JOIN halls h ON u.hall_id = h.id
+       LEFT JOIN student_profiles sp ON sp.user_id = u.id
        WHERE u.id = ?`,
       [req.user.id]
     );

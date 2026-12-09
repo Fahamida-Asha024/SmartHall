@@ -96,6 +96,22 @@ const removeFiles = (files = []) => {
 };
 
 // ------------------------------------------
+// COMMON AREA OPTIONS
+// ------------------------------------------
+
+const VALID_COMMON_AREAS = [
+  "Corridor",
+  "Washroom",
+  "Dining Hall",
+  "Staircase",
+  "Kitchen",
+  "Rooftop",
+  "Laundry Area",
+  "Study Room",
+  "Other",
+];
+
+// ------------------------------------------
 // ROUTER
 // ------------------------------------------
 
@@ -193,17 +209,10 @@ router.post(
       category,
       priority,
       description,
+      locationType,
+      locationArea,
+      locationDetails,
     } = req.body;
-
-    // Validate required fields
-    if (!title || !category || !description) {
-      removeFiles(files);
-
-      throw new HttpError(
-        400,
-        "Title, category and description are required."
-      );
-    }
 
     // Validate student information
     if (!req.user?.id) {
@@ -212,6 +221,20 @@ router.post(
       throw new HttpError(
         401,
         "Please log in again."
+      );
+    }
+
+    // Validate required complaint fields
+    if (
+      !title?.trim() ||
+      !category?.trim() ||
+      !description?.trim()
+    ) {
+      removeFiles(files);
+
+      throw new HttpError(
+        400,
+        "Title, category and description are required."
       );
     }
 
@@ -225,6 +248,83 @@ router.post(
         400,
         "Your account is not assigned to a hall. Please contact the administrator."
       );
+    }
+
+    // ------------------------------------------
+    // VALIDATE COMPLAINT LOCATION
+    // ------------------------------------------
+
+    if (!["Room", "Common Area"].includes(locationType)) {
+      removeFiles(files);
+
+      throw new HttpError(
+        400,
+        "Please select a valid complaint location."
+      );
+    }
+
+    let locationBlock = null;
+    let locationRoomNumber = null;
+    let savedLocationArea = null;
+    let savedLocationDetails = null;
+
+    if (locationType === "Room") {
+      // Get the student's registered block and room.
+      // These values are retrieved from the database,
+      // not trusted from the frontend.
+
+      const [profiles] = await pool.query(
+        `SELECT block, room_number
+         FROM student_profiles
+         WHERE user_id = ?
+         LIMIT 1`,
+        [studentId]
+      );
+
+      if (
+        !profiles.length ||
+        !profiles[0].block?.trim() ||
+        !profiles[0].room_number?.trim()
+      ) {
+        removeFiles(files);
+
+        throw new HttpError(
+          400,
+          "Your registered block and room number are missing. Please contact the administrator."
+        );
+      }
+
+      locationBlock = profiles[0].block.trim();
+      locationRoomNumber = profiles[0].room_number.trim();
+
+    } else {
+      // Common Area complaint
+
+      savedLocationArea = String(
+        locationArea || ""
+      ).trim();
+
+      savedLocationDetails = String(
+        locationDetails || ""
+      ).trim();
+
+      if (!VALID_COMMON_AREAS.includes(savedLocationArea)) {
+        removeFiles(files);
+
+        throw new HttpError(
+          400,
+          "Please select a valid common area."
+        );
+      }
+
+      if (!savedLocationDetails) {
+        removeFiles(files);
+
+        throw new HttpError(
+          400,
+          "Please describe the exact location of the common-area issue."
+        );
+      }
     }
 
     const complaintPriority = priority || "Medium";
@@ -243,7 +343,8 @@ router.post(
       await connection.beginTransaction();
       transactionStarted = true;
 
-      // 1. Insert complaint
+      // 1. Insert complaint with location information
+
       const [result] = await connection.query(
         `INSERT INTO complaints
         (
@@ -253,16 +354,26 @@ router.post(
           priority,
           status,
           description,
+          location_type,
+          location_area,
+          location_details,
+          location_block,
+          location_room_number,
           hall_id,
           student_id
         )
-        VALUES (?, ?, ?, ?, 'Pending', ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           code,
-          title,
-          category,
+          title.trim(),
+          category.trim(),
           complaintPriority,
-          description,
+          description.trim(),
+          locationType,
+          savedLocationArea,
+          savedLocationDetails,
+          locationBlock,
+          locationRoomNumber,
           hallId,
           studentId,
         ]
@@ -274,9 +385,14 @@ router.post(
         complaintId,
         studentId,
         hallId,
+        locationType,
+        locationArea: savedLocationArea,
+        locationBlock,
+        locationRoomNumber,
       });
 
       // 2. Insert attachments
+
       if (files.length > 0) {
         const attachmentValues = files.map((file) => [
           complaintId,
@@ -292,27 +408,39 @@ router.post(
       }
 
       // 3. Commit complaint and attachments
+
       await connection.commit();
       transactionStarted = false;
 
       // 4. Notify Hall Authorities
       // Notification failure will not undo the complaint.
-      const notifiedCount = await notifyHallAuthorities(
-        hallId,
-        {
-          type:
-            complaintPriority === "High" ||
-            complaintPriority === "Urgent"
-              ? "highPriority"
-              : "newComplaint",
 
-          title: "New complaint submitted",
+      let notifiedCount = 0;
 
-          message: `${req.user.full_name} submitted "${title}" (${category}, ${complaintPriority} priority).`,
+      try {
+        notifiedCount = await notifyHallAuthorities(
+          hallId,
+          {
+            type:
+              complaintPriority === "High" ||
+              complaintPriority === "Urgent" ||
+              complaintPriority === "Emergency"
+                ? "highPriority"
+                : "newComplaint",
 
-          complaintId,
-        }
-      );
+            title: "New complaint submitted",
+
+            message: `${req.user.full_name} submitted "${title.trim()}" (${category.trim()}, ${complaintPriority} priority).`,
+
+            complaintId,
+          }
+        );
+      } catch (notificationError) {
+        console.error(
+          "Complaint notification failed:",
+          notificationError.message
+        );
+      }
 
       console.log("Complaint notification result:", {
         complaintId,
@@ -321,6 +449,7 @@ router.post(
       });
 
       // 5. Return success
+
       res.status(201).json({
         message: "Complaint submitted successfully",
         id: complaintId,
@@ -330,11 +459,13 @@ router.post(
 
     } catch (err) {
       // Roll back database changes if transaction is active
+
       if (connection && transactionStarted) {
         await connection.rollback();
       }
 
       // Remove uploaded files after failed submission
+
       removeFiles(files);
 
       console.error("Complaint submission failed:", err);

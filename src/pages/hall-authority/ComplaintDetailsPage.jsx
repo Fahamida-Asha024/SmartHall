@@ -11,10 +11,11 @@ import {
   Wrench,
   CheckCircle2,
   User,
-  Calendar,
   FileText,
   RotateCcw,
   ShieldCheck,
+  MapPin,
+  Home,
 } from "lucide-react";
 
 import {
@@ -53,7 +54,7 @@ function formatDate(value, includeTime = false) {
 
 function InfoItem({ label, value }) {
   return (
-    <div>
+    <div className="min-w-0">
       <p className="text-xs text-slate-400">{label}</p>
       <p className="mt-1 break-words text-sm font-medium text-slate-800">
         {value || "N/A"}
@@ -104,10 +105,12 @@ function LocalAssignModal({
         <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              {isReassign ? "Reassign Maintenance Work" : "Assign Maintenance Work"}
+              {isReassign
+                ? "Reassign Maintenance Work"
+                : "Assign Maintenance Work"}
             </h3>
             <p className="mt-1 text-xs text-slate-400">
-              {complaint.complaint_code || `Complaint #${complaint.id}`}
+              {complaint.complaint_code || `Complaint#${complaint.id}`}
             </p>
           </div>
 
@@ -142,7 +145,8 @@ function LocalAssignModal({
             ) : (
               <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
                 {staffList.map((staff) => {
-                  const selected = String(selectedStaffId) === String(staff.id);
+                  const selected =
+                    String(selectedStaffId) === String(staff.id);
 
                   return (
                     <button
@@ -358,6 +362,15 @@ export default function ComplaintDetailsPage() {
     }
   };
 
+  const isRoomComplaint = complaint.location_type === "Room";
+
+  const hasLocation =
+    complaint.location_type ||
+    complaint.location_area ||
+    complaint.location_details ||
+    complaint.location_block ||
+    complaint.location_room_number;
+
   return (
     <div className="mx-auto max-w-4xl space-y-5">
       <Link
@@ -375,7 +388,7 @@ export default function ComplaintDetailsPage() {
 
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-slate-400">
-              {complaint.complaint_code || `Complaint #${complaint.id}`}
+              {complaint.complaint_code || `Complaint#${complaint.id}`}
             </p>
             <h1 className="mt-1 text-xl font-bold text-slate-900">
               {complaint.title || "Untitled complaint"}
@@ -401,19 +414,79 @@ export default function ComplaintDetailsPage() {
         </div>
 
         <div className="mt-5 grid grid-cols-2 gap-5 border-t border-slate-100 pt-5 sm:grid-cols-3">
-          <InfoItem label="Complaint ID" value={complaint.complaint_code || complaint.id} />
-          <InfoItem label="Submitted" value={formatDate(complaint.created_at)} />
-          <InfoItem label="Last Updated" value={formatDate(complaint.updated_at)} />
+          <InfoItem
+            label="Complaint ID"
+            value={complaint.complaint_code || complaint.id}
+          />
+          <InfoItem
+            label="Submitted"
+            value={formatDate(complaint.created_at)}
+          />
+          <InfoItem
+            label="Last Updated"
+            value={formatDate(complaint.updated_at)}
+          />
         </div>
       </div>
 
       {/* Student information */}
       <DetailSection title="Student Information" icon={User}>
         <div className="grid grid-cols-2 gap-5 sm:grid-cols-3">
-          <InfoItem label="Student Name" value={complaint.student_name} />
-          <InfoItem label="Phone Number" value={complaint.student_phone} />
-          <InfoItem label="Room Number" value={complaint.room_number} />
+          <InfoItem
+            label="Student Name"
+            value={complaint.student_name}
+          />
+          <InfoItem
+            label="Phone Number"
+            value={complaint.student_phone}
+          />
+          <InfoItem
+            label="Block"
+            value={complaint.location_block}
+          />
+          <InfoItem
+            label="Room Number"
+            value={complaint.location_room_number}
+          />
         </div>
+      </DetailSection>
+
+      {/* Complaint location */}
+      <DetailSection title="Complaint Location" icon={MapPin}>
+        {!hasLocation ? (
+          <p className="text-sm text-slate-500">
+            Location information is not available for this complaint.
+          </p>
+        ) : isRoomComplaint ? (
+          <div className="grid grid-cols-2 gap-5 sm:grid-cols-3">
+            <InfoItem label="Location Type" value="Room" />
+            <InfoItem
+              label="Block"
+              value={complaint.location_block}
+            />
+            <InfoItem
+              label="Room Number"
+              value={complaint.location_room_number}
+            />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <InfoItem
+              label="Location Type"
+              value={complaint.location_type || "Common Area"}
+            />
+            <InfoItem
+              label="Area"
+              value={complaint.location_area}
+            />
+            <div className="sm:col-span-2">
+              <InfoItem
+                label="Specific Location Details"
+                value={complaint.location_details}
+              />
+            </div>
+          </div>
+        )}
       </DetailSection>
 
       {/* Assignment information */}
@@ -422,7 +495,10 @@ export default function ComplaintDetailsPage() {
           <div className="grid grid-cols-2 gap-5 sm:grid-cols-3">
             <InfoItem
               label="Assigned Staff"
-              value={currentStaff?.full_name || `Staff #${complaint.assigned_staff_id}`}
+              value={
+                currentStaff?.full_name ||
+                `Staff #${complaint.assigned_staff_id}`
+              }
             />
             <InfoItem
               label="Designation"
@@ -458,7 +534,8 @@ export default function ComplaintDetailsPage() {
 
           {complaint.resolved_at && (
             <p className="mt-3 text-xs text-slate-500">
-              Submitted for verification: {formatDate(complaint.resolved_at, true)}
+              Submitted for verification:{" "}
+              {formatDate(complaint.resolved_at, true)}
             </p>
           )}
         </DetailSection>
@@ -557,7 +634,8 @@ export default function ComplaintDetailsPage() {
                 Maintenance Staff Assigned
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                {currentStaff?.full_name || `Staff #${complaint.assigned_staff_id}`}
+                {currentStaff?.full_name ||
+                  `Staff #${complaint.assigned_staff_id}`}
               </p>
             </div>
           )}
