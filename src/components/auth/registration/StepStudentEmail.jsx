@@ -21,8 +21,10 @@ export default function StepStudentEmail({
     e.preventDefault();
     setError("");
 
-    const studentId = formData.studentId.trim();
-    const email = formData.universityEmail.trim().toLowerCase();
+    const studentId = (formData.studentId || "").trim();
+    const email = (formData.universityEmail || "")
+      .trim()
+      .toLowerCase();
 
     // Validate required fields
     if (!studentId || !email) {
@@ -49,13 +51,12 @@ export default function StepStudentEmail({
       // Save normalized email
       updateFormData("universityEmail", email);
 
-      // Move to Step 2 only after successful OTP sending
+      // Move to Step 2 only after successful OTP request
       onNext();
-
     } catch (err) {
       setError(
         err.message ||
-        "Failed to send verification code. Please try again."
+          "Failed to send verification code. Please try again."
       );
     } finally {
       setLoading(false);
@@ -66,7 +67,6 @@ export default function StepStudentEmail({
     <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
 
       {/* Header */}
-
       <div className="mb-7">
         <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-50">
           <GraduationCap className="h-5 w-5 text-indigo-600" />
@@ -84,7 +84,6 @@ export default function StepStudentEmail({
       <form onSubmit={handleNext} className="space-y-5">
 
         {/* Student ID */}
-
         <div>
           <label
             htmlFor="studentId"
@@ -112,7 +111,6 @@ export default function StepStudentEmail({
         </div>
 
         {/* University Email */}
-
         <div>
           <label
             htmlFor="universityEmail"
@@ -144,7 +142,6 @@ export default function StepStudentEmail({
         </div>
 
         {/* Error Message */}
-
         {error && (
           <p
             className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600"
@@ -154,8 +151,7 @@ export default function StepStudentEmail({
           </p>
         )}
 
-        {/* Continue */}
-
+        {/* Continue Button */}
         <button
           type="submit"
           disabled={loading}
@@ -171,7 +167,6 @@ export default function StepStudentEmail({
       </form>
 
       {/* Login */}
-
       <p className="mt-6 text-center text-sm text-slate-500">
         Already have an account?{" "}
 

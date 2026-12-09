@@ -1,14 +1,21 @@
+
 import { Router } from "express";
 import { pool } from "../../config/db.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 
 const router = Router();
 
-/** GET /admin/notifications   Response: Notification[] (notun age) */
+/** GET /admin/notifications */
 router.get(
   "/",
   asyncHandler(async (_req, res) => {
-    const [rows] = await pool.query("SELECT * FROM admin_notifications ORDER BY timestamp DESC, id DESC LIMIT 200");
+    const [rows] = await pool.query(`
+      SELECT *
+      FROM admin_notifications
+      ORDER BY timestamp DESC, id DESC
+      LIMIT 200
+    `);
+
     res.json(
       rows.map((r) => ({
         id: String(r.id),
@@ -22,20 +29,27 @@ router.get(
   })
 );
 
-/** PATCH /admin/notifications/read-all  -> 204 */
+/** PATCH /admin/notifications/read-all */
 router.patch(
   "/read-all",
   asyncHandler(async (_req, res) => {
-    await pool.query("UPDATE admin_notifications SET is_read = 1 WHERE is_read = 0");
+    await pool.query(
+      "UPDATE admin_notifications SET is_read = 1 WHERE is_read = 0"
+    );
+
     res.status(204).end();
   })
 );
 
-/** PATCH /admin/notifications/:id/read  -> 204 */
+/** PATCH /admin/notifications/:id/read */
 router.patch(
   "/:id/read",
   asyncHandler(async (req, res) => {
-    await pool.query("UPDATE admin_notifications SET is_read = 1 WHERE id = ?", [req.params.id]);
+    await pool.query(
+      "UPDATE admin_notifications SET is_read = 1 WHERE id = ?",
+      [req.params.id]
+    );
+
     res.status(204).end();
   })
 );

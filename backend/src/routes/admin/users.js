@@ -1,185 +1,728 @@
+
 import { Router } from "express";
-import bcrypt from "bcryptjs";
 import crypto from "crypto";
+import bcrypt from "bcryptjs";
+
 import { pool } from "../../config/db.js";
-import { USER_SELECT, userOut, findUser } from "../../utils/users.js";
 import asyncHandler from "../../utils/asyncHandler.js";
 import HttpError from "../../utils/HttpError.js";
-import { ROLES, STATUSES } from "../../utils/constants.js";
-import { logAction, notifyAdmins } from "../../utils/audit.js";
+import { logAction } from "../../utils/audit.js";
 import { sendMail } from "../../utils/mailer.js";
+
+import {
+  USER_SELECT,
+  userOut,
+  findUser,
+} from "../../utils/users.js";
+
+/* =====================================================
+   CONSTANTS
+=====================================================*/
+
+const ROLES = [
+  "Student",
+  "Hall Authority",
+  "Maintenance Staff",
+  "Admin",
+];
+
+const STATUSES = ["Active", "Inactive"];
+
+const ROLES_WITH_HALL = [
+  "Student",
+  "Hall Authority",
+  "Maintenance Staff",
+];
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const router = Router();
 
-const escapeLike = (s) => s.replace(/[\\%_]/g, "\\$&");
+/* =====================================================
+   HELPERS
+=====================================================*/
 
-async function normalise(body) {
-  const fullName = String(body.fullName ?? "").trim();
-  const email = String(body.email ?? "").trim().toLowerCase();
-  const role = body.role;
-  const status = body.status || "Active";
+const parseId = (value) => {
+  const n = Number(value);
 
-  if (!fullName) throw new HttpError(400, "Full name is required.");
-  if (fullName.length > 100) throw new HttpError(400, "Full name is too long.");
-  if (!/^\S+@\S+\.\S+$/.test(email)) throw new HttpError(400, "Enter a valid email address.");
-  if (!ROLES.includes(role)) throw new HttpError(400, "Invalid role.");
-  if (!STATUSES.includes(status)) throw new HttpError(400, "Invalid status.");
-
-  let hallName = body.hall || null;
-  if (role === "Hall Authority" && !hallName) {
-    throw new HttpError(400, "Hall is required for a Hall Authority.");
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new HttpError(400, "Invalid user ID.");
   }
-  if (role === "Maintenance Staff" || role === "Admin") hallName = null;
 
-  let hallId = null;
-  if (hallName) {
-    const [[hall]] = await pool.query("SELECT id FROM halls WHERE name = ?", [hallName]);
-    if (!hall) throw new HttpError(400, "Selected hall does not exist.");
-    hallId = hall.id;
+  return n;
+};
+
+const isSelf = (req, id) =>
+  String(req.user?.id) === String(id);
+
+const makeTempPassword = () =>
+  crypto.randomBytes(9).toString("base64url");
+
+function validateUser({ fullName, email, role, status }) {
+  if (!fullName || !fullName.trim()) {
+    throw new HttpError(400, "Full name is required.");
   }
-  return { fullName, email, role, status, hallId };
+
+  if (!EMAIL_RE.test(email || "")) {
+    throw new HttpError(400, "A valid email is required.");
+  }
+
+  if (!ROLES.includes(role)) {
+    throw new HttpError(400, "Invalid role.");
+  }
+
+  if (!STATUSES.includes(status)) {
+    throw new HttpError(400, "Invalid status.");
+  }
 }
 
-/**
- * GET /admin/users?role=&search=&status=&hall=&page=&pageSize=
- * Response: { items: User[], total }
- */
+// Frontend sends hall NAME; database stores hall_id.
+async function resolveHallId(role, hallName) {
+  if (!ROLES_WITH_HALL.includes(role)) {
+    return null;
+  }
+
+  if (!hallName) {
+    if (
+      role === "Hall Authority" ||
+      role === "Maintenance Staff"
+    ) {
+      throw new HttpError(
+        400,
+        `${role} must be assigned to a hall.`
+      );
+    }
+
+    return null;
+  }
+
+  const [rows] = await pool.query(
+    "SELECT id FROM halls WHERE name = ?",
+    [hallName]
+  );
+
+  if (!rows.length) {
+    throw new HttpError(
+      400,
+      "Selected hall does not exist."
+    );
+  }
+
+  return rows[0].id;
+}
+
+async function assertEmailFree(email, exceptId = null) {
+  const [rows] = await pool.query(
+    `SELECT id
+     FROM users
+     WHERE email = ? AND id <> ?`,
+    [email, exceptId ?? 0]
+  );
+
+  if (rows.length) {
+    throw new HttpError(
+      409,
+      "A user with this email already exists."
+    );
+  }
+}
+
+async function sendTemporaryPasswordEmail({
+  fullName,
+  email,
+  temporaryPassword,
+  isReset = false,
+}) {
+  await sendMail({
+    to: email,
+    subject: isReset
+      ? "Your HallMate Password Has Been Reset"
+      : "Your HallMate Account Credentials",
+
+    text: `Hello ${fullName},
+
+${
+  isReset
+    ? "Your HallMate password has been reset by the administrator."
+    : "Your HallMate account has been created successfully."
+}
+
+Login email: ${email}
+Temporary password: ${temporaryPassword}
+
+Please log in to HallMate and change your password immediately.
+
+Regards,
+HallMate Administration`,
+  });
+}
+
+/* =====================================================
+   GET ALL USERS
+   GET /admin/users
+=====================================================*/
+
 router.get(
   "/",
   asyncHandler(async (req, res) => {
+    const page = Math.max(
+      parseInt(req.query.page, 10) || 1,
+      1
+    );
+
+    const pageSize = Math.min(
+      Math.max(
+        parseInt(req.query.pageSize, 10) || 6,
+        1
+      ),
+      100
+    );
+
     const { role, status, hall, search } = req.query;
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize, 10) || 6));
 
     const where = [];
     const params = [];
-    if (role && role !== "All") { where.push("u.role = ?"); params.push(String(role)); }
-    if (status && status !== "All") { where.push("u.status = ?"); params.push(String(status)); }
-    if (hall && hall !== "All") { where.push("h.name = ?"); params.push(String(hall)); }
-    if (search && String(search).trim()) {
-      const like = `%${escapeLike(String(search).trim())}%`;
-      where.push("(u.full_name LIKE ? OR u.email LIKE ?)");
-      params.push(like, like);
-    }
-    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
-    const [rows] = await pool.query(
-      `${USER_SELECT} ${whereSql} ORDER BY u.created_at DESC, u.id DESC LIMIT ? OFFSET ?`,
-      [...params, pageSize, (page - 1) * pageSize]
-    );
+    if (role && ROLES.includes(role)) {
+      where.push("u.role = ?");
+      params.push(role);
+    }
+
+    if (status && STATUSES.includes(status)) {
+      where.push("u.status = ?");
+      params.push(status);
+    }
+
+    if (hall) {
+      where.push("h.name = ?");
+      params.push(hall);
+    }
+
+    if (search && search.trim()) {
+      where.push(
+        "(u.full_name LIKE ? OR u.email LIKE ?)"
+      );
+
+      const q = `%${search.trim()}%`;
+      params.push(q, q);
+    }
+
+    const whereSql = where.length
+      ? `WHERE ${where.join(" AND ")}`
+      : "";
+
     const [[{ total }]] = await pool.query(
-      `SELECT COUNT(*) AS total FROM users u LEFT JOIN halls h ON h.id = u.hall_id ${whereSql}`,
+      `SELECT COUNT(*) AS total
+       FROM users u
+       LEFT JOIN halls h ON h.id = u.hall_id
+       ${whereSql}`,
       params
     );
-    res.json({ items: rows.map(userOut), total: Number(total) });
+
+    const [rows] = await pool.query(
+      `${USER_SELECT}
+       ${whereSql}
+       ORDER BY u.created_at DESC, u.id DESC
+       LIMIT ? OFFSET ?`,
+      [
+        ...params,
+        pageSize,
+        (page - 1) * pageSize,
+      ]
+    );
+
+    res.json({
+      items: rows.map(userOut),
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(
+        1,
+        Math.ceil(total / pageSize)
+      ),
+    });
   })
 );
 
-/** POST /admin/users   body: { fullName, email, role, hall, status }   -> 201 User | 409 */
+/* =====================================================
+   GET SINGLE USER
+   GET /admin/users/:id
+=====================================================*/
+
+router.get(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const id = parseId(req.params.id);
+
+    const user = await findUser(id);
+
+    if (!user) {
+      throw new HttpError(404, "User not found.");
+    }
+
+    res.json(userOut(user));
+  })
+);
+
+/* =====================================================
+   CREATE USER
+   POST /admin/users
+=====================================================*/
+
 router.post(
   "/",
   asyncHandler(async (req, res) => {
-    const d = await normalise(req.body);
+    const body = req.body || {};
 
-    // Form e password nai, tai temporary password; user login korar por change korbe
-    const tempPassword = crypto.randomBytes(9).toString("base64url");
-    const hash = await bcrypt.hash(tempPassword, 10);
+    const fullName = (body.fullName || "").trim();
 
-    const [result] = await pool.query(
-      `INSERT INTO users (full_name, email, password_hash, role, hall_id, status, must_change_password, last_active)
-       VALUES (?, ?, ?, ?, ?, ?, 1, NULL)`,
-      [d.fullName, d.email, hash, d.role, d.hallId, d.status]
+    const email = (body.email || "")
+      .trim()
+      .toLowerCase();
+
+    const role = body.role;
+    const status = body.status || "Active";
+
+    // Phone is not required by the Admin form.
+    // Keep the database's existing default value.
+    const phone = (body.phone || "").trim();
+
+    const designation =
+      role === "Hall Authority"
+        ? (body.designation || "").trim()
+        : "";
+
+    const speciality =
+      role === "Maintenance Staff"
+        ? (body.speciality || "").trim()
+        : "";
+
+    validateUser({
+      fullName,
+      email,
+      role,
+      status,
+    });
+
+    if (role === "Hall Authority" && !designation) {
+      throw new HttpError(
+        400,
+        "Designation is required."
+      );
+    }
+
+    if (role === "Maintenance Staff" && !speciality) {
+      throw new HttpError(
+        400,
+        "Speciality is required."
+      );
+    }
+
+    await assertEmailFree(email);
+
+    const hallId = await resolveHallId(
+      role,
+      body.hall
     );
 
-    await sendMail({
-      to: d.email,
-      subject: "Your HallMate account",
-      text: `Hello ${d.fullName},\nAn account was created for you.\nTemporary password: ${tempPassword}\nPlease change it after logging in.`,
-    });
-    await logAction(req, "User Created", result.insertId, `Created ${d.role} account for ${d.fullName}`);
-    await notifyAdmins("user", "New User Created", `${d.fullName} was added as ${d.role}.`);
+    const temporaryPassword = makeTempPassword();
 
-    res.status(201).json(userOut(await findUser(result.insertId)));
+    const passwordHash = await bcrypt.hash(
+      temporaryPassword,
+      10
+    );
+
+    const [result] = await pool.query(
+      `INSERT INTO users
+       (
+         full_name,
+         email,
+         password_hash,
+         role,
+         hall_id,
+         status,
+         phone,
+         designation,
+         speciality,
+         must_change_password
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      [
+        fullName,
+        email,
+        passwordHash,
+        role,
+        hallId,
+        status,
+        phone,
+        designation,
+        speciality,
+      ]
+    );
+
+    const userId = result.insertId;
+
+    // Send credentials before reporting successful creation.
+    try {
+      await sendTemporaryPasswordEmail({
+        fullName,
+        email,
+        temporaryPassword,
+      });
+    } catch (err) {
+      console.error(
+        "Account email failed:",
+        err.message
+      );
+
+      // Remove the newly created account if email fails.
+      await pool.query(
+        "DELETE FROM users WHERE id = ?",
+        [userId]
+      );
+
+      throw new HttpError(
+        500,
+        "Account creation failed because the email could not be sent. Please check SMTP configuration."
+      );
+    }
+
+    await logAction(
+      req,
+      "User Created",
+      String(userId),
+      `Created ${role} account for ${fullName}`
+    );
+
+    const created = await findUser(userId);
+
+    res.status(201).json({
+      ...userOut(created),
+      message:
+        "User created and temporary password sent successfully.",
+    });
   })
 );
 
-/** PUT /admin/users/:id   body: same as create   Response: User */
+/* =====================================================
+   UPDATE USER
+   PUT /admin/users/:id
+=====================================================*/
+
 router.put(
   "/:id",
   asyncHandler(async (req, res) => {
-    const user = await findUser(req.params.id);
-    if (!user) throw new HttpError(404, "User not found.");
+    const id = parseId(req.params.id);
 
-    const d = await normalise(req.body);
-    if (user.id === req.user.id && (d.role !== user.role || d.status !== user.status)) {
-      throw new HttpError(400, "You cannot change your own role or status.");
+    const existing = await findUser(id);
+
+    if (!existing) {
+      throw new HttpError(404, "User not found.");
     }
 
-    await pool.query(
-      "UPDATE users SET full_name = ?, email = ?, role = ?, hall_id = ?, status = ? WHERE id = ?",
-      [d.fullName, d.email, d.role, d.hallId, d.status, user.id]
+    const body = req.body || {};
+
+    const fullName = (
+      body.fullName ?? existing.full_name
+    ).trim();
+
+    const email = (
+      body.email ?? existing.email
+    ).trim().toLowerCase();
+
+    const role = body.role ?? existing.role;
+    const status = body.status ?? existing.status;
+
+    // Preserve existing phone if the frontend does not send it.
+    const phone = (
+      body.phone ?? existing.phone ?? ""
+    ).trim();
+
+    const designation =
+      role === "Hall Authority"
+        ? String(
+            body.designation ??
+              (
+                existing.role === role
+                  ? existing.designation
+                  : ""
+              ) ??
+              ""
+          ).trim()
+        : "";
+
+    const speciality =
+      role === "Maintenance Staff"
+        ? String(
+            body.speciality ??
+              (
+                existing.role === role
+                  ? existing.speciality
+                  : ""
+              ) ??
+              ""
+          ).trim()
+        : "";
+
+    validateUser({
+      fullName,
+      email,
+      role,
+      status,
+    });
+
+    if (role === "Hall Authority" && !designation) {
+      throw new HttpError(
+        400,
+        "Designation is required."
+      );
+    }
+
+    if (role === "Maintenance Staff" && !speciality) {
+      throw new HttpError(
+        400,
+        "Speciality is required."
+      );
+    }
+
+    if (
+      isSelf(req, id) &&
+      (
+        role !== existing.role ||
+        status !== "Active"
+      )
+    ) {
+      throw new HttpError(
+        400,
+        "You cannot change your own role or deactivate your own account."
+      );
+    }
+
+    await assertEmailFree(email, id);
+
+    const hallId = await resolveHallId(
+      role,
+      body.hall ?? existing.hall_name
     );
-    await logAction(req, "User Updated", user.id, `Updated account for ${d.fullName}`);
-    res.json(userOut(await findUser(user.id)));
+
+    await pool.query(
+      `UPDATE users
+       SET
+         full_name = ?,
+         email = ?,
+         role = ?,
+         hall_id = ?,
+         status = ?,
+         phone = ?,
+         designation = ?,
+         speciality = ?
+       WHERE id = ?`,
+      [
+        fullName,
+        email,
+        role,
+        hallId,
+        status,
+        phone,
+        designation,
+        speciality,
+        id,
+      ]
+    );
+
+    if (role !== existing.role) {
+      await logAction(
+        req,
+        "Role Changed",
+        String(id),
+        `Changed ${fullName} from ${existing.role} to ${role}`
+      );
+    }
+
+    if (status !== existing.status) {
+      await logAction(
+        req,
+        status === "Active"
+          ? "User Activated"
+          : "User Deactivated",
+        String(id),
+        `${
+          status === "Active"
+            ? "Activated"
+            : "Deactivated"
+        } account for ${fullName}`
+      );
+    }
+
+    await logAction(
+      req,
+      "User Updated",
+      String(id),
+      `Updated account details for ${fullName}`
+    );
+
+    res.json(userOut(await findUser(id)));
   })
 );
 
-/** PATCH /admin/users/:id/status   body: { status }   Response: User */
+/* =====================================================
+   CHANGE USER STATUS
+   PATCH /admin/users/:id/status
+=====================================================*/
+
 router.patch(
   "/:id/status",
   asyncHandler(async (req, res) => {
-    const { status } = req.body;
-    if (!STATUSES.includes(status)) throw new HttpError(400, "Invalid status.");
+    const id = parseId(req.params.id);
 
-    const user = await findUser(req.params.id);
-    if (!user) throw new HttpError(404, "User not found.");
-    if (user.id === req.user.id) {
-      throw new HttpError(400, "You cannot change your own account status.");
+    const existing = await findUser(id);
+
+    if (!existing) {
+      throw new HttpError(404, "User not found.");
     }
 
-    await pool.query("UPDATE users SET status = ? WHERE id = ?", [status, user.id]);
+    const next =
+      req.body?.status ??
+      (
+        existing.status === "Active"
+          ? "Inactive"
+          : "Active"
+      );
 
-    const word = status === "Active" ? "Activated" : "Deactivated";
-    await logAction(req, `User ${word}`, user.id, `${word} account for ${user.full_name}`);
-    if (status === "Inactive") {
-      await notifyAdmins("user", "Account Deactivated", `${user.full_name}'s ${user.role} account was deactivated.`);
+    if (!STATUSES.includes(next)) {
+      throw new HttpError(400, "Invalid status.");
     }
-    res.json(userOut(await findUser(user.id)));
+
+    if (isSelf(req, id) && next !== "Active") {
+      throw new HttpError(
+        400,
+        "You cannot deactivate your own account."
+      );
+    }
+
+    await pool.query(
+      "UPDATE users SET status = ? WHERE id = ?",
+      [next, id]
+    );
+
+    await logAction(
+      req,
+      next === "Active"
+        ? "User Activated"
+        : "User Deactivated",
+      String(id),
+      `${
+        next === "Active"
+          ? "Activated"
+          : "Deactivated"
+      } account for ${existing.full_name}`
+    );
+
+    res.json(userOut(await findUser(id)));
   })
 );
 
-/** DELETE /admin/users/:id   -> 204 */
-router.delete(
-  "/:id",
-  asyncHandler(async (req, res) => {
-    const user = await findUser(req.params.id);
-    if (!user) throw new HttpError(404, "User not found.");
-    if (user.id === req.user.id) throw new HttpError(400, "You cannot delete your own account.");
+/* =====================================================
+   RESET USER PASSWORD
+   POST /admin/users/:id/reset-password
+=====================================================*/
 
-    await pool.query("DELETE FROM users WHERE id = ?", [user.id]);
-    await logAction(req, "User Deleted", user.id, `Deleted account for ${user.full_name}`);
-    res.status(204).end();
-  })
-);
-
-/** POST /admin/users/:id/reset-password   Response: { message } */
 router.post(
   "/:id/reset-password",
   asyncHandler(async (req, res) => {
-    const user = await findUser(req.params.id);
-    if (!user) throw new HttpError(404, "User not found.");
+    const id = parseId(req.params.id);
 
-    const token = crypto.randomBytes(32).toString("hex");
-    const hash = crypto.createHash("sha256").update(token).digest("hex");
-    await pool.query(
-      "UPDATE users SET reset_token_hash = ?, reset_token_expires = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE id = ?",
-      [hash, user.id]
+    const existing = await findUser(id);
+
+    if (!existing) {
+      throw new HttpError(404, "User not found.");
+    }
+
+    const temporaryPassword = makeTempPassword();
+
+    const passwordHash = await bcrypt.hash(
+      temporaryPassword,
+      10
     );
 
-    const link = `${process.env.CLIENT_URL || "http://localhost:5173"}/reset-password?token=${token}`;
-    await sendMail({ to: user.email, subject: "Reset your HallMate password", text: `Use this link within 1 hour: ${link}` });
-    await logAction(req, "Password Reset", user.id, `Sent password reset link to ${user.full_name}`);
-    res.json({ message: "Password reset link sent." });
+    await pool.query(
+      `UPDATE users
+       SET password_hash = ?, must_change_password = 1
+       WHERE id = ?`,
+      [passwordHash, id]
+    );
+
+    try {
+      await sendTemporaryPasswordEmail({
+        fullName: existing.full_name,
+        email: existing.email,
+        temporaryPassword,
+        isReset: true,
+      });
+    } catch (err) {
+      console.error(
+        "Password reset email failed:",
+        err.message
+      );
+
+      throw new HttpError(
+        500,
+        "Password was reset, but the email could not be sent. Please check SMTP configuration."
+      );
+    }
+
+    await logAction(
+      req,
+      "Password Reset",
+      String(id),
+      `Reset password for ${existing.full_name}`
+    );
+
+    res.json({
+      message:
+        "Password reset and temporary password sent successfully.",
+    });
+  })
+);
+
+/* =====================================================
+   DELETE USER
+   DELETE /admin/users/:id
+=====================================================*/
+
+router.delete(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const id = parseId(req.params.id);
+
+    const existing = await findUser(id);
+
+    if (!existing) {
+      throw new HttpError(404, "User not found.");
+    }
+
+    if (isSelf(req, id)) {
+      throw new HttpError(
+        400,
+        "You cannot delete your own account."
+      );
+    }
+
+    await pool.query(
+      "DELETE FROM users WHERE id = ?",
+      [id]
+    );
+
+    await logAction(
+      req,
+      "User Deleted",
+      String(id),
+      `Deleted ${existing.role} account for ${existing.full_name}`
+    );
+
+    res.json({
+      message: "User deleted successfully.",
+    });
   })
 );
 
