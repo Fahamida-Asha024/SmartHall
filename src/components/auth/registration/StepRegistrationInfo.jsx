@@ -12,7 +12,153 @@ import {
   ChevronDown,
 } from "lucide-react";
 
-import { registerStudent } from "../../../api/authApi";
+// ======================================
+// HALL CONFIGURATION
+// ======================================
+
+const halls = [
+  "Shah Paran Hall",
+  "Ayesha Siddiqa Hall",
+  "Bijoy 24 Hall",
+  "Begum Sirajunnessa Chowdhury Hall",
+  "Fatimah Tuz Zahra Hall",
+  "Syed Mujtaba Ali Hall",
+];
+
+const hallIdMap = {
+  "Shah Paran Hall": 1,
+  "Ayesha Siddiqa Hall": 2,
+  "Bijoy 24 Hall": 3,
+  "Begum Sirajunnessa Chowdhury Hall": 4,
+  "Fatimah Tuz Zahra Hall": 5,
+  "Syed Mujtaba Ali Hall": 6,
+};
+
+// ======================================
+// DEPARTMENTS
+// ======================================
+
+const departments = [
+  "Computer Science & Engineering",
+  "Software Engineering",
+  "Electrical & Electronic Engineering",
+  "Architecture",
+  "Forestry & Environmental Sciences",
+  "Chemical Engineering & Polymer Science",
+  "Civil & Environmental Engineering",
+  "Food Engineering & Tea Technology",
+  "Industrial & Production Engineering",
+  "Mechanical Engineering",
+  "Petroleum & Mining Engineering",
+  "Biochemistry & Molecular Biology",
+  "Genetic Engineering & Biotechnology",
+  "Business Administration",
+  "Chemistry",
+  "Geography & Environment",
+  "Mathematics",
+  "Oceanography",
+  "Physics",
+  "Statistics",
+  "Anthropology",
+  "Bangla",
+  "Economics",
+  "English",
+  "Political Studies",
+  "Public Administration",
+  "Social Work",
+  "Sociology",
+];
+
+// ======================================
+// ROOM NUMBER HELPERS
+// ======================================
+
+const makeRange = (start, end) =>
+  Array.from({ length: end - start + 1 }, (_, i) =>
+    String(start + i)
+  );
+
+// Approximate room numbers for halls
+// whose actual room lists have not been collected yet.
+
+const approximateRooms = {
+  "Block A": [
+    ...makeRange(101, 120),
+    ...makeRange(201, 220),
+    ...makeRange(301, 320),
+    ...makeRange(401, 420),
+  ],
+  "Block B": [
+    ...makeRange(101, 120),
+    ...makeRange(201, 220),
+    ...makeRange(301, 320),
+    ...makeRange(401, 420),
+  ],
+  "Block C": [
+    ...makeRange(101, 120),
+    ...makeRange(201, 220),
+    ...makeRange(301, 320),
+    ...makeRange(401, 420),
+  ],
+  "Block D": [
+    ...makeRange(101, 120),
+    ...makeRange(201, 220),
+    ...makeRange(301, 320),
+    ...makeRange(401, 420),
+  ],
+};
+
+// Actual room numbers collected for Ayesha Siddiqa Hall
+
+const ayeshaRooms = {
+  "Block A": [
+    ...makeRange(103, 106),
+    ...makeRange(201, 207),
+    ...makeRange(301, 306),
+    "308",
+    "309",
+    ...makeRange(401, 410),
+  ],
+
+  "Block B": [
+    ...makeRange(112, 116),
+    ...makeRange(211, 216),
+    "B-02",
+    "B-04",
+    ...makeRange(311, 319),
+    "block-b extension-2",
+    ...makeRange(411, 419),
+  ],
+
+  "Block D": [
+    ...makeRange(126, 131),
+    ...makeRange(227, 232),
+    ...makeRange(330, 338).map((room) => `${room} (Ex-1)`),
+    ...makeRange(430, 438).map((room) => `${room} (Ex-2)`),
+  ],
+};
+
+const getBlocks = (hallName) => {
+  if (hallName === "Ayesha Siddiqa Hall") {
+    return ["Block A", "Block B", "Block D"];
+  }
+
+  return ["Block A", "Block B", "Block C", "Block D"];
+};
+
+const getRooms = (hallName, block) => {
+  if (!hallName || !block) return [];
+
+  if (hallName === "Ayesha Siddiqa Hall") {
+    return ayeshaRooms[block] || [];
+  }
+
+  return approximateRooms[block] || [];
+};
+
+// ======================================
+// MAIN COMPONENT
+// ======================================
 
 export default function StepRegistrationInfo({
   formData,
@@ -22,23 +168,44 @@ export default function StepRegistrationInfo({
 }) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // Map hall names to database IDs
-  const hallIdMap = {
-    "Shah Paran Hall": 1,
-    "Ayesha Siddiqa Hall": 2,
-    "Bijoy 24 Hall": 3,
-    "Begum Sirajunnessa Chowdhury Hall": 4,
-    "Fatimah Tuz Zahra Hall": 5,
+  const availableBlocks = getBlocks(formData.hallName);
+  const availableRooms = getRooms(formData.hallName, formData.block);
+
+  // ======================================
+  // HANDLE HALL CHANGE
+  // ======================================
+
+  const handleHallChange = (e) => {
+    const selectedHall = e.target.value;
+
+    updateFormData("hallName", selectedHall);
+
+    // Reset block and room when hall changes
+    updateFormData("block", "");
+    updateFormData("roomNumber", "");
   };
 
-  const handleNext = async (e) => {
+  // ======================================
+  // HANDLE BLOCK CHANGE
+  // ======================================
+
+  const handleBlockChange = (e) => {
+    updateFormData("block", e.target.value);
+
+    // Reset room when block changes
+    updateFormData("roomNumber", "");
+  };
+
+  // ======================================
+  // FORM VALIDATION
+  // ======================================
+
+  const handleNext = (e) => {
     e.preventDefault();
     setError("");
 
-    // Validate required fields
     const requiredFields = [
       ["fullName", "Full name"],
       ["phone", "Phone number"],
@@ -58,7 +225,16 @@ export default function StepRegistrationInfo({
       }
     }
 
-    // Validate password
+    if (
+      !formData.studentId?.trim() ||
+      !formData.universityEmail?.trim()
+    ) {
+      setError(
+        "Student ID and university email are missing. Please go back and check."
+      );
+      return;
+    }
+
     if (formData.password !== formData.confirmPassword) {
       setError("Passwords do not match.");
       return;
@@ -71,38 +247,23 @@ export default function StepRegistrationInfo({
       return;
     }
 
-    try {
-      setLoading(true);
-
-      // Prepare registration data
-      const registrationData = {
-        fullName: formData.fullName.trim(),
-        email: formData.universityEmail.trim().toLowerCase(),
-        password: formData.password,
-        phone: formData.phone.trim(),
-        studentId: formData.studentId.trim(),
-        session: formData.session,
-        department: formData.department,
-        hallId,
-        block: formData.block,
-        roomNumber: formData.roomNumber,
-      };
-
-      // Send registration request to backend
-      await registerStudent(registrationData);
-
-      // Registration successful
-      onNext();
-
-    } catch (err) {
-      setError(
-        err.message ||
-        "Registration failed. Please try again."
-      );
-    } finally {
-      setLoading(false);
+    if (!availableBlocks.includes(formData.block)) {
+      setError("Please select a valid block for your hall.");
+      return;
     }
+
+    if (!availableRooms.includes(formData.roomNumber)) {
+      setError("Please select a valid room number for your block.");
+      return;
+    }
+
+    // Account creation happens only in StepTerms.jsx.
+    onNext();
   };
+
+  // ======================================
+  // RENDER
+  // ======================================
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
@@ -141,8 +302,6 @@ export default function StepRegistrationInfo({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
 
-            {/* Full Name */}
-
             <div>
               <label
                 htmlFor="fullName"
@@ -162,13 +321,10 @@ export default function StepRegistrationInfo({
                     updateFormData("fullName", e.target.value)
                   }
                   placeholder="Enter your full name"
-                  disabled={loading}
                   className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 />
               </div>
             </div>
-
-            {/* Phone Number */}
 
             <div>
               <label
@@ -189,7 +345,6 @@ export default function StepRegistrationInfo({
                     updateFormData("phone", e.target.value)
                   }
                   placeholder="Enter your phone number"
-                  disabled={loading}
                   className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 />
               </div>
@@ -228,7 +383,6 @@ export default function StepRegistrationInfo({
                 "2026-2027",
               ]}
               placeholder="Select session"
-              disabled={loading}
             />
 
             <SelectField
@@ -237,17 +391,8 @@ export default function StepRegistrationInfo({
               onChange={(e) =>
                 updateFormData("department", e.target.value)
               }
-              options={[
-                "Computer Science & Engineering",
-                "Software Engineering",
-                "Electrical & Electronic Engineering",
-                "Mechanical Engineering",
-                "Civil Engineering",
-                "Industrial & Production Engineering",
-                "Architecture",
-              ]}
+              options={departments}
               placeholder="Select department"
-              disabled={loading}
             />
 
           </div>
@@ -271,34 +416,22 @@ export default function StepRegistrationInfo({
             <SelectField
               label="Hall Name"
               value={formData.hallName}
-              onChange={(e) =>
-                updateFormData("hallName", e.target.value)
-              }
-              options={[
-                "Shah Paran Hall",
-                "Ayesha Siddiqa Hall",
-                "Bijoy 24 Hall",
-                "Begum Sirajunnessa Chowdhury Hall",
-                "Fatimah Tuz Zahra Hall",
-              ]}
+              onChange={handleHallChange}
+              options={halls}
               placeholder="Select hall"
-              disabled={loading}
             />
 
             <SelectField
               label="Block"
               value={formData.block}
-              onChange={(e) =>
-                updateFormData("block", e.target.value)
+              onChange={handleBlockChange}
+              options={availableBlocks}
+              placeholder={
+                formData.hallName
+                  ? "Select block"
+                  : "Select hall first"
               }
-              options={[
-                "Block A",
-                "Block B",
-                "Block C",
-                "Block D",
-              ]}
-              placeholder="Select block"
-              disabled={loading}
+              disabled={!formData.hallName}
             />
 
           </div>
@@ -311,25 +444,25 @@ export default function StepRegistrationInfo({
               onChange={(e) =>
                 updateFormData("roomNumber", e.target.value)
               }
-              options={[
-                "101",
-                "102",
-                "103",
-                "104",
-                "201",
-                "202",
-                "203",
-                "204",
-                "301",
-                "302",
-                "303",
-                "304",
-              ]}
-              placeholder="Select room"
-              disabled={loading}
+              options={availableRooms}
+              placeholder={
+                !formData.block
+                  ? "Select block first"
+                  : "Select room"
+              }
+              disabled={!formData.block}
             />
 
           </div>
+
+          {formData.hallName &&
+            formData.hallName !== "Ayesha Siddiqa Hall" && (
+              <p className="mt-3 text-xs text-amber-600">
+                Note: Approximate room numbers are currently displayed for
+                this hall. Actual room lists will be updated later.
+              </p>
+            )}
+
         </section>
 
         {/* PASSWORD */}
@@ -346,8 +479,6 @@ export default function StepRegistrationInfo({
           </div>
 
           <div className="space-y-4">
-
-            {/* Password */}
 
             <div>
               <label
@@ -368,7 +499,6 @@ export default function StepRegistrationInfo({
                     updateFormData("password", e.target.value)
                   }
                   placeholder="Create a password"
-                  disabled={loading}
                   className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-10 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 />
 
@@ -387,8 +517,6 @@ export default function StepRegistrationInfo({
                 </button>
               </div>
             </div>
-
-            {/* Confirm Password */}
 
             <div>
               <label
@@ -409,7 +537,6 @@ export default function StepRegistrationInfo({
                     updateFormData("confirmPassword", e.target.value)
                   }
                   placeholder="Confirm your password"
-                  disabled={loading}
                   className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-10 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 />
 
@@ -450,8 +577,7 @@ export default function StepRegistrationInfo({
           <button
             type="button"
             onClick={onBack}
-            disabled={loading}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
           >
             <ArrowLeft className="h-4 w-4" />
             Back
@@ -459,14 +585,10 @@ export default function StepRegistrationInfo({
 
           <button
             type="submit"
-            disabled={loading}
-            className="inline-flex flex-[2] items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex flex-[2] items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
           >
-            {loading ? "Creating account..." : "Create Account"}
-
-            {!loading && (
-              <ArrowRight className="h-4 w-4" />
-            )}
+            Continue
+            <ArrowRight className="h-4 w-4" />
           </button>
 
         </div>
@@ -486,7 +608,7 @@ function SelectField({
   onChange,
   options,
   placeholder,
-  disabled,
+  disabled = false,
 }) {
   return (
     <div>
@@ -499,7 +621,7 @@ function SelectField({
           value={value || ""}
           onChange={onChange}
           disabled={disabled}
-          className={`w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2.5 pr-10 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:opacity-60 ${
+          className={`w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2.5 pr-10 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 ${
             value ? "text-slate-900" : "text-slate-400"
           }`}
         >
