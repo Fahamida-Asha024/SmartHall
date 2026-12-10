@@ -17,6 +17,18 @@ import { request, BASE_URL } from "../../api/apiClient";
 
 const API_ORIGIN = BASE_URL.replace(/\/api$/, "");
 
+function getImageUrl(url) {
+  if (!url) return null;
+
+  // Cloudinary URLs are already complete HTTPS URLs.
+  // Older uploaded images may still use local /uploads paths.
+  if (url.startsWith("http")) {
+    return url;
+  }
+
+  return `${API_ORIGIN}${url}`;
+}
+
 function InfoRow({ label, value }) {
   return (
     <div className="flex justify-between py-1.5 text-sm">
@@ -210,7 +222,6 @@ export default function StudentProfilePage() {
       setOtp("");
       setNewPassword("");
       setConfirmPassword("");
-
     } catch (err) {
       setPasswordError(err.message);
     } finally {
@@ -248,7 +259,7 @@ export default function StudentProfilePage() {
             <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full bg-indigo-100 text-3xl font-semibold text-indigo-600">
               {profile.profile_picture ? (
                 <img
-                  src={`${API_ORIGIN}${profile.profile_picture}`}
+                  src={getImageUrl(profile.profile_picture)}
                   alt="Profile"
                   className="h-full w-full object-cover"
                 />

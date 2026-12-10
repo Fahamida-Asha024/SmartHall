@@ -1,9 +1,6 @@
 
 import { Router } from "express";
 import multer from "multer";
-import path from "path";
-import fs from "fs";
-import { fileURLToPath } from "url";
 import bcrypt from "bcryptjs";
 import rateLimit from "express-rate-limit";
 import {
@@ -17,29 +14,16 @@ import asyncHandler from "../utils/asyncHandler.js";
 import HttpError from "../utils/HttpError.js";
 import { protect } from "../middleware/auth.js";
 import { sendMail } from "../utils/mailer.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-const uploadDir = path.join(
-  __dirname,
-  "..",
-  "..",
-  "uploads",
-  "avatars"
-);
-
-fs.mkdirSync(uploadDir, { recursive: true });
+import { profileStorage } from "../config/cloudinaryStorage.js";
 
 const router = Router();
 
+// ==========================================
+// CLOUDINARY MULTER CONFIGURATION
+// ==========================================
+
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: uploadDir,
-    filename: (req, file, cb) => {
-      const ext = path.extname(file.originalname).toLowerCase();
-      cb(null, `user-${req.user.id}-${Date.now()}${ext}`);
-    },
-  }),
+  storage: profileStorage,
   limits: { fileSize: 2 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (
@@ -132,7 +116,7 @@ router.put(
 
 // ==========================================
 // POST /profile/picture
-// Upload profile picture
+// Upload profile picture to Cloudinary
 // ==========================================
 
 router.post(
@@ -143,7 +127,8 @@ router.post(
       throw new HttpError(400, "No image uploaded.");
     }
 
-    const url = `/uploads/avatars/${req.file.filename}`;
+    // Cloudinary returns the permanent image URL.
+    const url = req.file.path;
 
     await pool.query(
       "UPDATE users SET profile_picture = ? WHERE id = ?",

@@ -35,4 +35,7 @@ dist/
 build/
 
 # Logs
-*.log
+*.loghallmate_backup.sql
+
+# Database backups
+*.sql

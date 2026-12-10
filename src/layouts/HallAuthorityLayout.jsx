@@ -15,7 +15,21 @@ import {
 } from "lucide-react";
 
 import { getMyProfile } from "../api/profileApi";
+import { BASE_URL } from "../api/apiClient";
 import useNotifications from "../hooks/useNotifications";
+
+const API_ORIGIN = BASE_URL.replace(/\/api$/, "");
+
+// Supports both Cloudinary URLs and older local image paths.
+const getImageUrl = (url) => {
+  if (!url) return null;
+
+  if (url.startsWith("http")) {
+    return url;
+  }
+
+  return `${API_ORIGIN}${url}`;
+};
 
 const NAV_ITEMS = [
   {
@@ -140,10 +154,17 @@ export default function HallAuthorityLayout() {
         const response = await getMyProfile();
 
         if (active) {
-          setProfile(response?.user || response?.profile || response);
+          setProfile(
+            response?.user ||
+            response?.profile ||
+            response
+          );
         }
       } catch (error) {
-        console.error("Failed to load Hall Authority profile:", error);
+        console.error(
+          "Failed to load Hall Authority profile:",
+          error
+        );
       } finally {
         if (active) {
           setProfileLoading(false);
@@ -163,11 +184,15 @@ export default function HallAuthorityLayout() {
     localStorage.getItem("hallmate_name") ||
     "Hall Authority";
 
-  const hallName = profile?.hall_name || "Hall Authority Portal";
+  const hallName =
+    profile?.hall_name || "Hall Authority Portal";
 
-  const profilePicture = profile?.profile_picture;
+  const profilePicture = getImageUrl(
+    profile?.profile_picture
+  );
 
-  const initial = fullName.trim().charAt(0).toUpperCase() || "H";
+  const initial =
+    fullName.trim().charAt(0).toUpperCase() || "H";
 
   return (
     <div className="flex min-h-screen bg-slate-50">
@@ -223,6 +248,7 @@ export default function HallAuthorityLayout() {
               <p className="truncate text-sm font-semibold text-slate-800">
                 {hallName}
               </p>
+
               <p className="text-xs text-slate-400">
                 Hall Authority Dashboard
               </p>
@@ -260,11 +286,7 @@ export default function HallAuthorityLayout() {
             >
               {profilePicture ? (
                 <img
-                  src={
-                    profilePicture.startsWith("http")
-                      ? profilePicture
-                      : `http://localhost:5000${profilePicture}`
-                  }
+                  src={profilePicture}
                   alt="Profile"
                   className="h-9 w-9 rounded-full border border-slate-200 object-cover"
                 />
@@ -278,6 +300,7 @@ export default function HallAuthorityLayout() {
                 <p className="truncate text-sm font-semibold text-slate-800">
                   {profileLoading ? "Loading..." : fullName}
                 </p>
+
                 <p className="text-xs text-slate-400">
                   Hall Authority
                 </p>

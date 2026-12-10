@@ -1,26 +1,41 @@
 
-import nodemailer from "nodemailer";
-
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT || 587),
-  secure: process.env.SMTP_SECURE === "true",
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
-  },
-});
-
 export async function sendMail({ to, subject, text }) {
-  if (!process.env.SMTP_HOST || !process.env.SMTP_USER ||
-      !process.env.SMTP_PASS) {
-    throw new Error("Email SMTP configuration is incomplete.");
+  const apiKey = process.env.BREVO_API_KEY;
+  const senderEmail = process.env.MAIL_FROM;
+
+  if (!apiKey || !senderEmail) {
+    throw new Error("Brevo email configuration is incomplete.");
   }
 
-  return transporter.sendMail({
-    from: process.env.MAIL_FROM || process.env.SMTP_USER,
-    to,
-    subject,
-    text,
-  });
+  if (!to || !subject || !text) {
+    throw new Error("Email recipient, subject, and text are required.");
+  }
+
+  const response = await fetch(
+    "https://api.brevo.com/v3/smtp/email",
+    {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "api-key": apiKey,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        sender: {
+          name: process.env.MAIL_FROM_NAME || "SmartHall",
+          email: senderEmail,
+        },
+        to: [{ email: to }],
+        subject,
+        textContent: text,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(`Brevo email failed: ${error}`);
+  }
+
+  return response.json();
 }
