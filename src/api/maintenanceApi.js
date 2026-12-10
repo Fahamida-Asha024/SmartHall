@@ -1,3 +1,4 @@
+
 import { request } from "./apiClient";
 
 export async function getMaintenanceDashboard() {
@@ -6,6 +7,10 @@ export async function getMaintenanceDashboard() {
 
 export async function getMyTasks() {
   return request("/maintenance/tasks");
+}
+
+export async function getCompletedTasks() {
+  return request("/maintenance/completed");
 }
 
 export async function getTaskDetails(id) {
