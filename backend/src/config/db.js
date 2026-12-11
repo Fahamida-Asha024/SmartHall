@@ -1,3 +1,4 @@
+
 import mysql from "mysql2/promise";
 
 export const pool = mysql.createPool({
@@ -6,15 +7,24 @@ export const pool = mysql.createPool({
   user: process.env.DB_USER || "root",
   password: process.env.DB_PASSWORD || "",
   database: process.env.DB_NAME || "hallmate",
+
   waitForConnections: true,
   connectionLimit: 10,
   timezone: "Z",
-   // JS Date <-> DATETIME shob UTC te
-   allowPublicKeyRetrieval: true,
+
+  // Enable TLS for the TiDB Cloud public endpoint.
+  ssl:
+    process.env.DB_SSL === "true"
+      ? { minVersion: "TLSv1.2" }
+      : undefined,
+
+  allowPublicKeyRetrieval: true,
 });
 
-// NOW() o jeno UTC dey
-pool.pool.on("connection", (conn) => conn.query("SET time_zone = '+00:00'"));
+// Keep database sessions in UTC.
+pool.pool.on("connection", (conn) => {
+  conn.query("SET time_zone = '+00:00'");
+});
 
 export async function connectDB() {
   await pool.query("SELECT 1");
